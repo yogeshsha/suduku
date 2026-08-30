@@ -23,6 +23,7 @@ class SpotlightOverlay extends StatelessWidget {
     this.primaryLabel,
     this.onPrimary,
     this.onSkip,
+    this.extra,
   });
 
   final Rect? holeRect;
@@ -40,6 +41,10 @@ class SpotlightOverlay extends StatelessWidget {
   final String? primaryLabel;
   final VoidCallback? onPrimary;
   final VoidCallback? onSkip;
+
+  /// Extra content (e.g. a mini rule demo) rendered between the body text and
+  /// the advance control.
+  final Widget? extra;
 
   static const _scrimColor = Color(0xCC0E1116);
 
@@ -94,6 +99,7 @@ class SpotlightOverlay extends StatelessWidget {
             primaryLabel: primaryLabel,
             onPrimary: onPrimary,
             onSkip: onSkip,
+            extra: extra,
           ),
         ),
       ],
@@ -220,6 +226,7 @@ class _TutorialCard extends StatelessWidget {
     required this.primaryLabel,
     required this.onPrimary,
     required this.onSkip,
+    this.extra,
   });
 
   final String title;
@@ -230,6 +237,7 @@ class _TutorialCard extends StatelessWidget {
   final String? primaryLabel;
   final VoidCallback? onPrimary;
   final VoidCallback? onSkip;
+  final Widget? extra;
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +316,9 @@ class _TutorialCard extends StatelessWidget {
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 12),
+              if (extra != null) ...[const SizedBox(height: 12), extra!],
+              if (waitingLabel != null || primaryLabel != null)
+                const SizedBox(height: 12),
               if (waitingLabel != null)
                 Row(
                   children: [

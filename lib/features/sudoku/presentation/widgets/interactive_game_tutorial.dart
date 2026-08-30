@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../application/sudoku_game_controller.dart';
+import 'rule_example_demo.dart';
 import 'spotlight_overlay.dart';
 
 enum _StepKind { info, waitForCellSelect, waitForHintUse }
@@ -12,6 +13,7 @@ class _Step {
     required this.kind,
     this.targetKey,
     this.primaryLabel,
+    this.demoBuilder,
   });
 
   final String title;
@@ -19,6 +21,10 @@ class _Step {
   final _StepKind kind;
   final GlobalKey? targetKey;
   final String? primaryLabel;
+
+  /// When set, this step embeds an interactive rule demo instead of showing
+  /// a plain advance button; calling the passed callback advances the step.
+  final Widget Function(VoidCallback onSolved)? demoBuilder;
 }
 
 /// Interactive first-run walkthrough shown over [SudokuGamePage].
@@ -99,6 +105,42 @@ class _InteractiveGameTutorialState extends State<InteractiveGameTutorial> {
         kind: _StepKind.info,
         targetKey: widget.gridKey,
         primaryLabel: 'Next',
+      ),
+      _Step(
+        title: 'Rule 1: every box',
+        body:
+            'Each bold 3×3 box holds every number 1–9 exactly once. This box '
+            'is missing just one — which number has to go there?',
+        kind: _StepKind.info,
+        demoBuilder: (onSolved) => RuleExampleDemo(
+          shape: RuleExampleShape.box,
+          values: const [5, 3, 4, 6, 7, 2, 1, 9, 0],
+          onSolved: onSolved,
+        ),
+      ),
+      _Step(
+        title: 'Rule 2: every row',
+        body:
+            'Each row also needs every number 1–9, once each, left to right. '
+            'Find the missing one.',
+        kind: _StepKind.info,
+        demoBuilder: (onSolved) => RuleExampleDemo(
+          shape: RuleExampleShape.row,
+          values: const [8, 2, 3, 0, 5, 9, 6, 1, 7],
+          onSolved: onSolved,
+        ),
+      ),
+      _Step(
+        title: 'Rule 3: every column',
+        body:
+            'And every column needs every number 1–9, once each, top to '
+            'bottom. Same idea — what belongs here?',
+        kind: _StepKind.info,
+        demoBuilder: (onSolved) => RuleExampleDemo(
+          shape: RuleExampleShape.column,
+          values: const [3, 7, 1, 4, 9, 0, 2, 8, 5],
+          onSolved: onSolved,
+        ),
       ),
       if (hasTarget)
         _Step(
@@ -230,6 +272,7 @@ class _InteractiveGameTutorialState extends State<InteractiveGameTutorial> {
       primaryLabel: step.primaryLabel,
       onPrimary: step.primaryLabel == null ? null : () => _advanceFrom(index),
       onSkip: _finish,
+      extra: step.demoBuilder?.call(() => _advanceFrom(index)),
     );
   }
 }
