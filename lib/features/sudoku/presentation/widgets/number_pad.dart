@@ -17,6 +17,7 @@ class NumberPad extends StatelessWidget {
     this.hintEnabled = true,
     this.activeDigit,
     this.digitsFullyPlaced = const <int>{},
+    this.hintButtonKey,
   });
 
   final int maxDigit;
@@ -27,6 +28,10 @@ class NumberPad extends StatelessWidget {
   final bool hintEnabled;
   final int? activeDigit;
   final Set<int> digitsFullyPlaced;
+
+  /// Lets callers (e.g. the interactive tutorial) locate this button on
+  /// screen to spotlight it.
+  final Key? hintButtonKey;
 
   static const double _slotHeight = 56;
 
@@ -148,6 +153,7 @@ class NumberPad extends StatelessWidget {
                         ? _HintUnavailableNotice(height: 46)
                         : PressableScale(
                             child: FilledButton.icon(
+                              key: hintButtonKey,
                               onPressed: enabled ? onHint : null,
                               icon: const Icon(
                                 Icons.auto_fix_high_rounded,
@@ -311,10 +317,7 @@ class _DigitKeyState extends State<_DigitKey>
     final colorScheme = Theme.of(context).colorScheme;
     final digitText = Text(
       '${widget.digit}',
-      style: TextStyle(
-        fontSize: widget.fontSize,
-        fontWeight: FontWeight.w700,
-      ),
+      style: TextStyle(fontSize: widget.fontSize, fontWeight: FontWeight.w700),
     );
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 160),
@@ -325,7 +328,9 @@ class _DigitKeyState extends State<_DigitKey>
       child: widget.isActive
           ? FilledButton(
               key: const ValueKey('active'),
-              onPressed: widget.enabled ? () => widget.onDigit(widget.digit) : null,
+              onPressed: widget.enabled
+                  ? () => widget.onDigit(widget.digit)
+                  : null,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(44, 48),
                 padding: EdgeInsets.zero,
@@ -339,7 +344,9 @@ class _DigitKeyState extends State<_DigitKey>
             )
           : FilledButton.tonal(
               key: const ValueKey('tonal'),
-              onPressed: widget.enabled ? () => widget.onDigit(widget.digit) : null,
+              onPressed: widget.enabled
+                  ? () => widget.onDigit(widget.digit)
+                  : null,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(44, 48),
                 padding: EdgeInsets.zero,

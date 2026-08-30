@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../../route_observer.dart';
 import '../../../../theme/theme_mode_picker_button.dart';
 import '../../application/sudoku_game_controller.dart';
+import '../../data/tutorial_repository.dart';
 import '../../data/win_history_repository.dart';
 import '../../domain/game_difficulty.dart';
 import '../../domain/sudoku_board_size.dart';
@@ -15,6 +16,7 @@ import '../widgets/confetti_burst.dart';
 import '../widgets/fade_slide_in.dart';
 import '../widgets/hearts_row.dart';
 import '../widgets/how_to_play.dart';
+import '../widgets/interactive_game_tutorial.dart';
 import '../widgets/mascot.dart';
 import '../widgets/mistake_and_game_over_dialogs.dart';
 import '../widgets/number_pad.dart';
@@ -65,6 +67,13 @@ class _SudokuGamePageState extends State<SudokuGamePage>
   bool _userPaused = false;
   bool _routeCovered = false;
   bool _appBackgrounded = false;
+
+  final GlobalKey _gridKey = GlobalKey();
+  final GlobalKey _statsRowKey = GlobalKey();
+  final GlobalKey _hintButtonKey = GlobalKey();
+  final GlobalKey _appBarControlsKey = GlobalKey();
+  bool _tutorialActive = false;
+  bool _tutorialEvaluated = false;
 
   // Motion signals. Tokens only ever increase; widgets replay their one-shot
   // animation whenever the value they watch changes.
@@ -193,8 +202,48 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     );
   }
 
+  /// Auto-starts the interactive walkthrough exactly once, the first time a
+  /// brand-new (not resumed) puzzle finishes generating — never on a resumed
+  /// game, so it can't interrupt a puzzle already in progress.
+  void _maybeEvaluateTutorial() {
+    if (_tutorialEvaluated) return;
+    if (widget.resumeData != null) {
+      _tutorialEvaluated = true;
+      return;
+    }
+    if (_controller.loading || !_controller.hasPlayableGrid) return;
+    _tutorialEvaluated = true;
+    unawaited(
+      TutorialRepository.instance().then((repo) {
+        if (!mounted || repo.hasSeenGameTutorial) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _startTutorial();
+        });
+      }),
+    );
+  }
+
+  void _startTutorial() {
+    if (!mounted || !_controller.hasPlayableGrid || _controller.loading) {
+      return;
+    }
+    setState(() {
+      _userPaused = false;
+      _tutorialActive = true;
+    });
+  }
+
+  void _endTutorial() {
+    if (!mounted) return;
+    setState(() => _tutorialActive = false);
+    unawaited(
+      TutorialRepository.instance().then((repo) => repo.markGameTutorialSeen()),
+    );
+  }
+
   void _onController() {
     _syncMotionSignals();
+    _maybeEvaluateTutorial();
 
     final outcome = _controller.pendingOutcome;
     if (outcome != null && !_outcomeDialogScheduled) {
@@ -499,8 +548,7 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     final hasGrid = _controller.hasPlayableGrid;
     final loading = _controller.loading;
     final err = _controller.error;
-    final defeated =
-        _controller.pendingOutcome == SudokuGameOutcome.lost;
+    final defeated = _controller.pendingOutcome == SudokuGameOutcome.lost;
     final mistakesRatio = (_controller.mistakes / _controller.maxMistakes)
         .clamp(0.0, 1.0);
 
@@ -508,33 +556,76 @@ class _SudokuGamePageState extends State<SudokuGamePage>
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (didPop) return;
+        if (_tutorialActive) {
+          _endTutorial();
+          return;
+        }
         _confirmExitGame();
       },
-      child: Scaffold(
-        backgroundColor: colorScheme.surfaceContainerLowest,
-        appBar: AppBar(
-          leading: IconButton(
-            tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: _confirmExitGame,
+      child: Stack(
+        children: [
+          _buildScaffold(
+            context,
+            theme,
+            colorScheme,
+            hasGrid,
+            loading,
+            err,
+            defeated,
+            mistakesRatio,
           ),
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Mascot(mood: MascotMood.idle, size: 28),
-              const SizedBox(width: 8),
-              Column(
+          if (_tutorialActive)
+            InteractiveGameTutorial(
+              controller: _controller,
+              gridKey: _gridKey,
+              statsRowKey: _statsRowKey,
+              hintButtonKey: _hintButtonKey,
+              appBarControlsKey: _appBarControlsKey,
+              onDone: _endTutorial,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScaffold(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme colorScheme,
+    bool hasGrid,
+    bool loading,
+    String? err,
+    bool defeated,
+    double mistakesRatio,
+  ) {
+    return Scaffold(
+      backgroundColor: colorScheme.surfaceContainerLowest,
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: _confirmExitGame,
+        ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Mascot(mood: MascotMood.idle, size: 28),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                     '${widget.boardSize.label} board',
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   Text(
                     _controller.difficulty.title,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -542,353 +633,439 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                   ),
                 ],
               ),
-            ],
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'How to play',
-              onPressed: () => showHowToPlay(context),
-              icon: const Icon(Icons.help_outline_rounded),
-            ),
-            const ThemeModePickerButton(),
-            if (_userPaused)
-              IconButton(
-                tooltip: 'Resume',
-                onPressed: () => _setUserPaused(false),
-                icon: const Icon(Icons.play_arrow_rounded),
-              )
-            else
-              IconButton(
-                tooltip: 'Pause',
-                onPressed: _canUsePauseControl
-                    ? () => _setUserPaused(true)
-                    : null,
-                icon: const Icon(Icons.pause_rounded),
-              ),
-            IconButton(
-              tooltip: 'New puzzle',
-              onPressed: _controller.loading ? null : _confirmNewGame,
-              icon: const Icon(Icons.refresh_rounded),
             ),
           ],
         ),
-        body: SafeArea(
-          child: Stack(
+        actions: [
+          _GameHelpMenuButton(
+            onHowToPlay: () => showHowToPlay(context),
+            onGuidedDemo: hasGrid && !loading ? _startTutorial : null,
+          ),
+          const ThemeModePickerButton(),
+          Row(
+            key: _appBarControlsKey,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FadeSlideIn(
-                            index: 0,
-                            child: ValueListenableBuilder<String>(
-                              valueListenable:
-                                  _controller.elapsedLabelNotifier,
-                              builder: (context, timeLabel, _) {
-                                return _GameStatCard(
-                                  icon: Icons.timer_outlined,
-                                  label: 'Time',
-                                  value: timeLabel,
-                                  colorScheme: colorScheme,
-                                  theme: theme,
-                                  accent: colorScheme.primaryContainer,
-                                  onAccent: colorScheme.onPrimaryContainer,
-                                );
-                              },
-                            ),
+              if (_userPaused)
+                IconButton(
+                  tooltip: 'Resume',
+                  onPressed: () => _setUserPaused(false),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                )
+              else
+                IconButton(
+                  tooltip: 'Pause',
+                  onPressed: _canUsePauseControl
+                      ? () => _setUserPaused(true)
+                      : null,
+                  icon: const Icon(Icons.pause_rounded),
+                ),
+              IconButton(
+                tooltip: 'New puzzle',
+                onPressed: _controller.loading ? null : _confirmNewGame,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Stack(
+          children: [
+            SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    key: _statsRowKey,
+                    children: [
+                      Expanded(
+                        child: FadeSlideIn(
+                          index: 0,
+                          child: ValueListenableBuilder<String>(
+                            valueListenable: _controller.elapsedLabelNotifier,
+                            builder: (context, timeLabel, _) {
+                              return _GameStatCard(
+                                icon: Icons.timer_outlined,
+                                label: 'Time',
+                                value: timeLabel,
+                                colorScheme: colorScheme,
+                                theme: theme,
+                                accent: colorScheme.primaryContainer,
+                                onAccent: colorScheme.onPrimaryContainer,
+                              );
+                            },
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FadeSlideIn(
-                            index: 1,
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween(end: mistakesRatio),
-                              duration: const Duration(milliseconds: 350),
-                              curve: Curves.easeOutCubic,
-                              builder: (context, ratio, child) {
-                                return _GameStatCard(
-                                  icon: Icons.favorite_rounded,
-                                  label: 'Hearts',
-                                  value: '',
-                                  valueWidget: HeartsRow(
-                                    mistakes: _controller.mistakes,
-                                    maxMistakes: _controller.maxMistakes,
-                                    color: colorScheme.error,
-                                  ),
-                                  colorScheme: colorScheme,
-                                  theme: theme,
-                                  accent: Color.lerp(
-                                    colorScheme.tertiaryContainer,
-                                    colorScheme.errorContainer,
-                                    ratio * 0.9,
-                                  )!,
-                                  onAccent: Color.lerp(
-                                    colorScheme.onTertiaryContainer,
-                                    colorScheme.onErrorContainer,
-                                    ratio,
-                                  )!,
-                                  pulseToken: _controller.mistakes,
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.topCenter,
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 260),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        transitionBuilder: (child, animation) =>
-                            FadeTransition(
-                              opacity: animation,
-                              child: SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: const Offset(0, -0.4),
-                                  end: Offset.zero,
-                                ).animate(animation),
-                                child: child,
-                              ),
-                            ),
-                        child: err != null
-                            ? DecoratedBox(
-                                key: ValueKey(err),
-                                decoration: BoxDecoration(
-                                  color: colorScheme.errorContainer,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: colorScheme.error.withValues(
-                                      alpha: 0.25,
-                                    ),
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(14),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.warning_amber_rounded,
-                                        color: colorScheme.onErrorContainer,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          err,
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                color:
-                                                    colorScheme
-                                                        .onErrorContainer,
-                                                height: 1.35,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
                       ),
-                    ),
-                    if (hasGrid) ...[
-                      if (err != null) const SizedBox(height: 12),
-                      if (_gameUiPaused)
-                        _PausePlaceholder(
-                          userPaused: _userPaused,
-                          ambientPaused: _ambientPaused,
-                          onResume: () => _setUserPaused(false),
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        )
-                      else ...[
-                        Stack(
-                          children: [
-                            ShakeOnSignal(
-                              signal: _defeatToken,
-                              intensity: 10,
-                              duration: const Duration(milliseconds: 560),
-                              child: TweenAnimationBuilder<double>(
-                                tween: Tween(end: defeated ? 0.15 : 1.0),
-                                duration: const Duration(milliseconds: 700),
-                                curve: Curves.easeOutCubic,
-                                builder: (context, saturation, child) {
-                                  if (saturation > 0.999) return child!;
-                                  return ColorFiltered(
-                                    colorFilter: ColorFilter.saturation(
-                                      saturation,
-                                    ),
-                                    child: child,
-                                  );
-                                },
-                                child: SudokuGrid(
-                                  dimension: _controller.puzzleDimension,
-                                  boxRows: _controller.boxRowsResolved,
-                                  boxCols: _controller.boxColsResolved,
-                                  valueAt: _controller.cellAt,
-                                  selectedRow: _controller.selectedRow,
-                                  selectedCol: _controller.selectedCol,
-                                  highlightDigit: _controller.highlightDigit,
-                                  isGiven: _controller.isGiven,
-                                  onCellTap: _controller.selectCell,
-                                  playCellEntrance: _expectCellEntrance,
-                                  pulseDigit: _pulseDigit,
-                                  pulseBoxIndex: _pulseBoxIndex,
-                                  waveToken: _waveToken,
-                                  errorToken: _errorToken,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FadeSlideIn(
+                          index: 1,
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(end: mistakesRatio),
+                            duration: const Duration(milliseconds: 350),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, ratio, child) {
+                              return _GameStatCard(
+                                icon: Icons.favorite_rounded,
+                                label: 'Hearts',
+                                value: '',
+                                valueWidget: HeartsRow(
+                                  mistakes: _controller.mistakes,
+                                  maxMistakes: _controller.maxMistakes,
+                                  color: colorScheme.error,
+                                ),
+                                colorScheme: colorScheme,
+                                theme: theme,
+                                accent: Color.lerp(
+                                  colorScheme.tertiaryContainer,
+                                  colorScheme.errorContainer,
+                                  ratio * 0.9,
+                                )!,
+                                onAccent: Color.lerp(
+                                  colorScheme.onTertiaryContainer,
+                                  colorScheme.onErrorContainer,
+                                  ratio,
+                                )!,
+                                pulseToken: _controller.mistakes,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 260),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, -0.4),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      ),
+                      child: err != null
+                          ? DecoratedBox(
+                              key: ValueKey(err),
+                              decoration: BoxDecoration(
+                                color: colorScheme.errorContainer,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: colorScheme.error.withValues(
+                                    alpha: 0.25,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: Align(
-                                  alignment: Alignment.topCenter,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 240,
-                                      ),
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeInCubic,
-                                      transitionBuilder:
-                                          (child, animation) => FadeTransition(
-                                            opacity: animation,
-                                            child: SlideTransition(
-                                              position: Tween<Offset>(
-                                                begin: const Offset(0, -0.6),
-                                                end: Offset.zero,
-                                              ).animate(animation),
-                                              child: child,
-                                            ),
-                                          ),
-                                      child: _celebrationMessage == null
-                                          ? const SizedBox.shrink()
-                                          : _CelebrationPill(
-                                              key: ValueKey(
-                                                _celebrationMessage,
-                                              ),
-                                              message: _celebrationMessage!,
-                                              colorScheme: colorScheme,
-                                              theme: theme,
-                                            ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.warning_amber_rounded,
+                                      color: colorScheme.onErrorContainer,
                                     ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        err,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color:
+                                                  colorScheme.onErrorContainer,
+                                              height: 1.35,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                  if (hasGrid) ...[
+                    if (err != null) const SizedBox(height: 12),
+                    if (_gameUiPaused)
+                      _PausePlaceholder(
+                        userPaused: _userPaused,
+                        ambientPaused: _ambientPaused,
+                        onResume: () => _setUserPaused(false),
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      )
+                    else ...[
+                      Stack(
+                        children: [
+                          ShakeOnSignal(
+                            key: _gridKey,
+                            signal: _defeatToken,
+                            intensity: 10,
+                            duration: const Duration(milliseconds: 560),
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween(end: defeated ? 0.15 : 1.0),
+                              duration: const Duration(milliseconds: 700),
+                              curve: Curves.easeOutCubic,
+                              builder: (context, saturation, child) {
+                                if (saturation > 0.999) return child!;
+                                return ColorFiltered(
+                                  colorFilter: ColorFilter.saturation(
+                                    saturation,
+                                  ),
+                                  child: child,
+                                );
+                              },
+                              child: SudokuGrid(
+                                dimension: _controller.puzzleDimension,
+                                boxRows: _controller.boxRowsResolved,
+                                boxCols: _controller.boxColsResolved,
+                                valueAt: _controller.cellAt,
+                                selectedRow: _controller.selectedRow,
+                                selectedCol: _controller.selectedCol,
+                                highlightDigit: _controller.highlightDigit,
+                                isGiven: _controller.isGiven,
+                                onCellTap: _controller.selectCell,
+                                playCellEntrance: _expectCellEntrance,
+                                pulseDigit: _pulseDigit,
+                                pulseBoxIndex: _pulseBoxIndex,
+                                waveToken: _waveToken,
+                                errorToken: _errorToken,
+                              ),
+                            ),
+                          ),
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 240),
+                                    switchInCurve: Curves.easeOutCubic,
+                                    switchOutCurve: Curves.easeInCubic,
+                                    transitionBuilder: (child, animation) =>
+                                        FadeTransition(
+                                          opacity: animation,
+                                          child: SlideTransition(
+                                            position: Tween<Offset>(
+                                              begin: const Offset(0, -0.6),
+                                              end: Offset.zero,
+                                            ).animate(animation),
+                                            child: child,
+                                          ),
+                                        ),
+                                    child: _celebrationMessage == null
+                                        ? const SizedBox.shrink()
+                                        : _CelebrationPill(
+                                            key: ValueKey(_celebrationMessage),
+                                            message: _celebrationMessage!,
+                                            colorScheme: colorScheme,
+                                            theme: theme,
+                                          ),
                                   ),
                                 ),
                               ),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 22),
-                        FadeSlideIn(
-                          index: 2,
-                          child: NumberPad(
-                            maxDigit: _controller.maxDigit,
-                            enabled: _controller.canPlay,
-                            hintEnabled: _controller.canHint,
-                            activeDigit: _controller.highlightDigit,
-                            digitsFullyPlaced: _controller.digitsFullyPlaced,
-                            onDigit: _controller.numberPadDigit,
-                            onErase: _controller.clearCell,
-                            onHint: _controller.applyHint,
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 22),
+                      FadeSlideIn(
+                        index: 2,
+                        child: NumberPad(
+                          maxDigit: _controller.maxDigit,
+                          enabled: _controller.canPlay,
+                          hintEnabled: _controller.canHint,
+                          activeDigit: _controller.highlightDigit,
+                          digitsFullyPlaced: _controller.digitsFullyPlaced,
+                          onDigit: _controller.numberPadDigit,
+                          onErase: _controller.clearCell,
+                          onHint: _controller.applyHint,
+                          hintButtonKey: _hintButtonKey,
                         ),
-                      ],
+                      ),
                     ],
                   ],
+                ],
+              ),
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: SignalFlash(
+                  signal: _defeatToken,
+                  color: colorScheme.error,
                 ),
               ),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: SignalFlash(
-                    signal: _defeatToken,
-                    color: colorScheme.error,
-                  ),
+            ),
+            Positioned.fill(child: ConfettiBurst(signal: _confettiToken)),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              reverseDuration: const Duration(milliseconds: 200),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.96, end: 1).animate(animation),
+                  child: child,
                 ),
               ),
-              Positioned.fill(
-                child: ConfettiBurst(signal: _confettiToken),
-              ),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 240),
-                reverseDuration: const Duration(milliseconds: 200),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.96, end: 1).animate(
-                      animation,
-                    ),
-                    child: child,
-                  ),
-                ),
-                child: loading
-                    ? ColoredBox(
-                        key: const ValueKey('loading'),
-                        color: colorScheme.surface.withValues(alpha: 0.82),
-                        child: Center(
-                          child: Card(
-                            elevation: 2,
-                            shadowColor: colorScheme.shadow.withValues(
-                              alpha: 0.2,
+              child: loading
+                  ? ColoredBox(
+                      key: const ValueKey('loading'),
+                      color: colorScheme.surface.withValues(alpha: 0.82),
+                      child: Center(
+                        child: Card(
+                          elevation: 2,
+                          shadowColor: colorScheme.shadow.withValues(
+                            alpha: 0.2,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 28,
+                              vertical: 24,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 28,
-                                vertical: 24,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox(
-                                    width: 36,
-                                    height: 36,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 3,
-                                      color: colorScheme.primary,
-                                    ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 36,
+                                  height: 36,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 3,
+                                    color: colorScheme.primary,
                                   ),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    widget.resumeData != null
-                                        ? 'Restoring your puzzle…'
-                                        : 'Building puzzle…',
-                                    style: theme.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  widget.resumeData != null
+                                      ? 'Restoring your puzzle…'
+                                      : 'Building puzzle…',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    widget.resumeData != null
-                                        ? 'Picking up right where you left off'
-                                        : 'Finding a unique ${widget.boardSize.label} grid for you',
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  widget.resumeData != null
+                                      ? 'Picking up right where you left off'
+                                      : 'Finding a unique ${widget.boardSize.label} grid for you',
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      )
-                    : const SizedBox.shrink(key: ValueKey('idle')),
+                      ),
+                    )
+                  : const SizedBox.shrink(key: ValueKey('idle')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _HelpAction { howToPlay, guidedDemo }
+
+/// Single app-bar icon that folds "How to play" and "Guided demo" into one
+/// menu, keeping the bar compact enough to leave room for the board/
+/// difficulty title next to it.
+class _GameHelpMenuButton extends StatelessWidget {
+  const _GameHelpMenuButton({
+    required this.onHowToPlay,
+    required this.onGuidedDemo,
+  });
+
+  final VoidCallback onHowToPlay;
+  final VoidCallback? onGuidedDemo;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<_HelpAction>(
+      tooltip: 'Guide',
+      icon: const Icon(Icons.help_outline_rounded),
+      onSelected: (action) {
+        switch (action) {
+          case _HelpAction.howToPlay:
+            onHowToPlay();
+          case _HelpAction.guidedDemo:
+            onGuidedDemo?.call();
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<_HelpAction>(
+          value: _HelpAction.howToPlay,
+          child: _MenuItemContent(
+            icon: Icons.menu_book_rounded,
+            title: 'How to play',
+            subtitle: 'Rules & controls',
+          ),
+        ),
+        PopupMenuItem<_HelpAction>(
+          value: _HelpAction.guidedDemo,
+          enabled: onGuidedDemo != null,
+          child: _MenuItemContent(
+            icon: Icons.school_rounded,
+            title: 'Guided demo',
+            subtitle: 'Learn by doing, on this board',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MenuItemContent extends StatelessWidget {
+  const _MenuItemContent({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Row(
+      children: [
+        Icon(icon, size: 22),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(title, style: theme.textTheme.titleSmall),
+              Text(
+                subtitle,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -1008,10 +1185,8 @@ class _CelebrationPill extends StatelessWidget {
       tween: Tween(begin: 0.7, end: 1),
       duration: const Duration(milliseconds: 380),
       curve: Curves.easeOutBack,
-      builder: (context, scale, child) => Transform.scale(
-        scale: scale,
-        child: child,
-      ),
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
       child: Container(
         padding: const EdgeInsets.fromLTRB(8, 6, 14, 6),
         decoration: BoxDecoration(
