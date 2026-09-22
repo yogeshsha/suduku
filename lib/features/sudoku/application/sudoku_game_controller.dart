@@ -423,6 +423,21 @@ class SudokuGameController extends ChangeNotifier {
     return false;
   }
 
+  /// Validates a typed digit against the puzzle's actual solution, not just
+  /// "does this conflict with the board right now".
+  ///
+  /// There is no pencil-marks/notes mode in this app — every digit typed is
+  /// a final, committed answer backed by a limited hearts budget — so a
+  /// digit must be checked against the one true solution, not merely
+  /// against local row/col/box legality. A digit can fail to duplicate
+  /// anything on the board *yet still not be the solution's digit*; letting
+  /// that through uncounted lets the live board silently drift away from
+  /// `_solutionValues` until it's no longer completable, at which point
+  /// `applyHint()` (which trusts `_solutionValues` completely) hands out a
+  /// value that collides with the drifted board. Checking against the
+  /// solution here instead guarantees every accepted cell always equals the
+  /// solution's value there, which by construction can never conflict with
+  /// any other accepted (also solution-matching) cell.
   void inputDigit(int digit) {
     if (!canPlay) return;
     final row = _selectedRow;
@@ -430,11 +445,18 @@ class SudokuGameController extends ChangeNotifier {
     if (row == null || col == null) return;
     if (isGiven(row, col)) return;
 
+    final sol = _solutionValues;
+    if (sol == null) return;
+    if (digit != sol[row][col]) {
+      _registerMistake();
+      return;
+    }
+
     final b = _board;
     if (b != null) {
-      final ok = b.trySetAt(row: row, col: col, value: digit);
-      if (!ok) {
-        _registerMistake();
+      try {
+        b.setAt(row: row, col: col, value: digit);
+      } on ArgumentError {
         return;
       }
       if (b.isComplete) {
@@ -449,17 +471,8 @@ class SudokuGameController extends ChangeNotifier {
 
     final s = _six;
     if (s != null) {
-      final g = s.grid;
-      final old = g[row][col];
-      g[row][col] = 0;
-      final ok = SudokuSixBundle.validPlacement(g, row, col, digit);
-      if (!ok) {
-        g[row][col] = old;
-        _registerMistake();
-        return;
-      }
-      g[row][col] = digit;
-      if (SudokuSixBundle.gridSolvedAndValid(g)) {
+      s.grid[row][col] = digit;
+      if (SudokuSixBundle.gridSolvedAndValid(s.grid)) {
         _stopClockForTerminalState();
         _pendingOutcome = SudokuGameOutcome.won;
       }
@@ -471,17 +484,8 @@ class SudokuGameController extends ChangeNotifier {
 
     final t = _twelve;
     if (t != null) {
-      final g = t.grid;
-      final old = g[row][col];
-      g[row][col] = 0;
-      final ok = SudokuTwelveBundle.validPlacement(g, row, col, digit);
-      if (!ok) {
-        g[row][col] = old;
-        _registerMistake();
-        return;
-      }
-      g[row][col] = digit;
-      if (SudokuTwelveBundle.gridSolvedAndValid(g)) {
+      t.grid[row][col] = digit;
+      if (SudokuTwelveBundle.gridSolvedAndValid(t.grid)) {
         _stopClockForTerminalState();
         _pendingOutcome = SudokuGameOutcome.won;
       }
@@ -552,6 +556,11 @@ class SudokuGameController extends ChangeNotifier {
       unawaited(_persistSnapshot());
     }
   }
+
+  /// Read-only peek at the solution's value for a cell, for UI previews
+  /// (e.g. a temporary "ghost digit" ahead of a full [applyHint]). Never
+  /// writes to the board and never counts as a hint.
+  int? peekSolutionValue(int row, int col) => _solutionValues?[row][col];
 
   void applyHint() {
     if (!canPlay) return;

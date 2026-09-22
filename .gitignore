@@ -52,3 +52,6 @@ distribution.log
 distribution
 distribution.yaml
 tool
+
+# Environment variables / API keys
+.env
