@@ -18,6 +18,7 @@ class NumberPad extends StatelessWidget {
     this.activeDigit,
     this.digitsFullyPlaced = const <int>{},
     this.hintButtonKey,
+    this.notesMode = false,
   });
 
   final int maxDigit;
@@ -28,6 +29,7 @@ class NumberPad extends StatelessWidget {
   final bool hintEnabled;
   final int? activeDigit;
   final Set<int> digitsFullyPlaced;
+  final bool notesMode;
 
   /// Lets callers (e.g. the interactive tutorial) locate this button on
   /// screen to spotlight it.
@@ -98,13 +100,21 @@ class NumberPad extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Numbers (1–$maxDigit)',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.6,
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: Text(
+                notesMode
+                    ? 'Pencil marks (1–$maxDigit) · tap again to erase a mark'
+                    : 'Numbers (1–$maxDigit)',
+                key: ValueKey(notesMode),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: notesMode
+                      ? colorScheme.tertiary
+                      : colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -119,6 +129,7 @@ class NumberPad extends StatelessWidget {
                         isActive: activeDigit == n,
                         enabled: enabled,
                         fontSize: fontSize,
+                        notesMode: notesMode,
                         onDigit: onDigit,
                       ),
                     ),
@@ -229,6 +240,7 @@ class _DigitKey extends StatefulWidget {
     required this.enabled,
     required this.fontSize,
     required this.onDigit,
+    this.notesMode = false,
   });
 
   final int digit;
@@ -236,6 +248,7 @@ class _DigitKey extends StatefulWidget {
   final bool isActive;
   final bool enabled;
   final double fontSize;
+  final bool notesMode;
   final void Function(int digit) onDigit;
 
   @override
@@ -350,7 +363,12 @@ class _DigitKeyState extends State<_DigitKey>
               style: FilledButton.styleFrom(
                 minimumSize: const Size(44, 48),
                 padding: EdgeInsets.zero,
-                foregroundColor: colorScheme.onSecondaryContainer,
+                backgroundColor: widget.notesMode
+                    ? colorScheme.tertiaryContainer.withValues(alpha: 0.7)
+                    : null,
+                foregroundColor: widget.notesMode
+                    ? colorScheme.onTertiaryContainer
+                    : colorScheme.onSecondaryContainer,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                 ),

@@ -115,15 +115,19 @@ class _ConfettiPainter extends CustomPainter {
     final fadeStart = durationSec * 0.72;
     final alpha = elapsed <= fadeStart
         ? 1.0
-        : (1 - ((elapsed - fadeStart) / (durationSec - fadeStart)))
-              .clamp(0.0, 1.0);
+        : (1 - ((elapsed - fadeStart) / (durationSec - fadeStart))).clamp(
+            0.0,
+            1.0,
+          );
     if (alpha <= 0) return;
 
     final paint = Paint();
     for (final p in particles) {
       final x =
-          (p.x0 + p.vx * elapsed + p.flutterAmplitude *
-              math.sin(elapsed * p.flutterFrequency + p.flutterPhase)) *
+          (p.x0 +
+              p.vx * elapsed +
+              p.flutterAmplitude *
+                  math.sin(elapsed * p.flutterFrequency + p.flutterPhase)) *
           size.width;
       final y =
           (p.y0 + p.vy * elapsed + 0.5 * p.gravity * elapsed * elapsed) *
@@ -132,14 +136,11 @@ class _ConfettiPainter extends CustomPainter {
 
       paint.color = p.color.withValues(alpha: alpha);
       if (p.circle) {
-        canvas.drawCircle(
-          Offset(x, y),
-          p.width * 0.5,
-          paint,
-        );
+        canvas.drawCircle(Offset(x, y), p.width * 0.5, paint);
         continue;
       }
-      final tumble = 0.35 +
+      final tumble =
+          0.35 +
           0.65 * math.sin(elapsed * p.flipFrequency + p.flutterPhase).abs();
       canvas.save();
       canvas.translate(x, y);

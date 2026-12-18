@@ -210,7 +210,7 @@ class _MiniNumberPad extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     return Wrap(
       alignment: WrapAlignment.center,
-      spacing:20,
+      spacing: 20,
       runSpacing: 6,
       children: [
         for (var d = 1; d <= 9; d++)

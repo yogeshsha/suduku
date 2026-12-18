@@ -10,17 +10,42 @@ import '../data/sudoku_six_engine.dart';
 import '../data/sudoku_twelve_engine.dart';
 import '../domain/game_difficulty.dart';
 import '../domain/sudoku_board_size.dart';
+import '../domain/sudoku_logic.dart';
 import '../domain/sudoku_saved_game.dart';
 
 enum SudokuGameOutcome { won, lost }
 
-/// Orchestrates puzzle generation, play state, mistakes, hints, and timing.
+class _BoardSnapshot {
+  const _BoardSnapshot({
+    required this.grid,
+    required this.notes,
+    required this.selectedRow,
+    required this.selectedCol,
+    required this.highlightDigit,
+  });
+
+  final List<List<int>> grid;
+  final List<Set<int>> notes;
+  final int? selectedRow;
+  final int? selectedCol;
+  final int? highlightDigit;
+}
+
+/// Orchestrates puzzle generation, play state, notes, undo/redo, hints,
+/// mistake analysis, and timing.
 class SudokuGameController extends ChangeNotifier {
-  SudokuGameController({this.maxMistakes = 3, SudokuBoardSize? boardSize})
-    : _boardSize = boardSize ?? SudokuBoardSize.dim9;
+  SudokuGameController({
+    this.maxMistakes = 3,
+    SudokuBoardSize? boardSize,
+    this.customClueTarget,
+  }) : _boardSize = boardSize ?? SudokuBoardSize.dim9;
 
   final int maxMistakes;
   final SudokuBoardSize _boardSize;
+
+  /// Optional clue-count override for custom difficulty on the 6×6 and 12×12
+  /// engines. Fludoku-backed sizes use the three preset difficulties.
+  final int? customClueTarget;
 
   Board? _board;
   SudokuSixBundle? _six;
@@ -43,6 +68,26 @@ class SudokuGameController extends ChangeNotifier {
   Duration _elapsedOffset = Duration.zero;
   int _autosaveTicks = 0;
 
+  // Notes / settings.
+  bool _notesMode = false;
+  bool _autoNotes = false;
+  bool _errorHighlighting = true;
+  bool _strictMistakes = false;
+  final List<Set<int>> _notes = <Set<int>>[];
+
+  // Undo / redo / checkpoint.
+  final List<_BoardSnapshot> _undoStack = <_BoardSnapshot>[];
+  final List<_BoardSnapshot> _redoStack = <_BoardSnapshot>[];
+  _BoardSnapshot? _checkpoint;
+  static const int _maxUndoDepth = 200;
+
+  // Hint / mistake feedback.
+  SudokuHint? _activeHint;
+  bool _hintCardVisible = false;
+  int _hintToken = 0;
+  SudokuMistakeAnalysis? _lastMistakeAnalysis;
+  final Set<int> _conflictCells = <int>{};
+
   /// Updated every second while the clock runs so the time stat can repaint
   /// without rebuilding the whole board (important for larger grids).
   final ValueNotifier<String> elapsedLabelNotifier = ValueNotifier<String>(
@@ -61,6 +106,80 @@ class SudokuGameController extends ChangeNotifier {
   int? get pendingMistakeAck => _pendingMistakeAck;
   int? get highlightDigit => _highlightDigit;
   SudokuBoardSize get boardSize => _boardSize;
+
+  bool get notesMode => _notesMode;
+  bool get autoNotes => _autoNotes;
+  bool get errorHighlighting => _errorHighlighting;
+  bool get strictMistakes => _strictMistakes;
+
+  /// Copy of the stored solution for read-only previews.
+  List<List<int>>? get solutionGrid {
+    final sol = _solutionValues;
+    if (sol == null) return null;
+    return [for (final row in sol) List<int>.unmodifiable(row)];
+  }
+
+  bool get canUndo => canPlay && _undoStack.isNotEmpty;
+  bool get canRedo => canPlay && _redoStack.isNotEmpty;
+  bool get hasCheckpoint => _checkpoint != null;
+  bool get canUndoToCheckpoint => canPlay && _checkpoint != null;
+  SudokuHint? get activeHint => _activeHint;
+  bool get hintCardVisible => _hintCardVisible;
+  int get hintToken => _hintToken;
+  SudokuMistakeAnalysis? get lastMistakeAnalysis => _lastMistakeAnalysis;
+  Set<int> get conflictCellIndexes =>
+      _errorHighlighting ? _conflictCells : const <int>{};
+
+  /// Read-only view of the candidates currently shown in notes for a cell.
+  Set<int> notesAt(int row, int col) {
+    final dim = puzzleDimension;
+    if (row < 0 || col < 0 || row >= dim || col >= dim) return const <int>{};
+    final idx = row * dim + col;
+    if (idx >= _notes.length) return const <int>{};
+    return _notes[idx];
+  }
+
+  Set<int> get hintTargetCells {
+    final hint = _activeHint;
+    if (hint == null) return const <int>{};
+    final dim = puzzleDimension;
+    final cells = <int>{};
+    for (final c in hint.highlightCells) {
+      cells.add(c.row * dim + c.col);
+    }
+    if (hint.target != null) {
+      cells.add(hint.target!.row * dim + hint.target!.col);
+    }
+    return cells;
+  }
+
+  Set<int> get hintEliminationCells {
+    final hint = _activeHint;
+    if (hint == null) return const <int>{};
+    final dim = puzzleDimension;
+    return {for (final e in hint.eliminations) e.cell.row * dim + e.cell.col};
+  }
+
+  Set<int> get hintRelatedCells {
+    final hint = _activeHint;
+    if (hint == null) return const <int>{};
+    final dim = puzzleDimension;
+    final primary = {...hintTargetCells, ...hintEliminationCells};
+    return {
+      for (final c in hint.unitCells)
+        if (!primary.contains(c.row * dim + c.col)) c.row * dim + c.col,
+    };
+  }
+
+  Map<int, Set<int>> get hintEliminationDigits {
+    final hint = _activeHint;
+    if (hint == null) return const {};
+    final dim = puzzleDimension;
+    return {
+      for (final e in hint.eliminations)
+        e.cell.row * dim + e.cell.col: e.digits.toSet(),
+    };
+  }
 
   bool get _usesSix => _boardSize.usesCustomSixEngine;
 
@@ -106,7 +225,8 @@ class SudokuGameController extends ChangeNotifier {
       ? SudokuTwelveBundle.boxCols
       : _boardSize.boxCols;
 
-  Duration get elapsed => _elapsedOffset + (_gameClock?.elapsed ?? Duration.zero);
+  Duration get elapsed =>
+      _elapsedOffset + (_gameClock?.elapsed ?? Duration.zero);
   String get elapsedLabel => elapsedLabelNotifier.value;
 
   int cellAt(int row, int col) {
@@ -117,6 +237,11 @@ class SudokuGameController extends ChangeNotifier {
     final t = _twelve;
     if (t != null) return t.grid[row][col];
     return 0;
+  }
+
+  List<List<int>> _currentGrid() {
+    final dim = puzzleDimension;
+    return List.generate(dim, (r) => List.generate(dim, (c) => cellAt(r, c)));
   }
 
   Set<int> get digitsFullyPlaced {
@@ -177,6 +302,36 @@ class SudokuGameController extends ChangeNotifier {
 
   bool get isGameOver => _mistakes >= maxMistakes;
 
+  /// Applies persisted gameplay preferences to the active session.
+  void configureGameplay({
+    required bool autoNotes,
+    required bool errorHighlighting,
+    required bool strictMistakes,
+  }) {
+    var changed = false;
+    if (_autoNotes != autoNotes) {
+      _autoNotes = autoNotes;
+      changed = true;
+      if (_autoNotes && hasPlayableGrid) _recomputeAutoNotes();
+    }
+    if (_errorHighlighting != errorHighlighting) {
+      _errorHighlighting = errorHighlighting;
+      changed = true;
+      if (!_errorHighlighting) _conflictCells.clear();
+    }
+    if (_strictMistakes != strictMistakes) {
+      _strictMistakes = strictMistakes;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  void toggleNotesMode() {
+    if (!canPlay) return;
+    _notesMode = !_notesMode;
+    notifyListeners();
+  }
+
   void setDifficulty(GameDifficulty value) {
     if (_difficulty == value) return;
     _difficulty = value;
@@ -210,6 +365,8 @@ class SudokuGameController extends ChangeNotifier {
     _selectedCol = col;
     final v = cellAt(row, col);
     _highlightDigit = v != 0 ? v : null;
+    if (_conflictCells.isNotEmpty) _conflictCells.clear();
+    if (_activeHint != null && !_hintCardVisible) _activeHint = null;
     notifyListeners();
   }
 
@@ -240,13 +397,25 @@ class SudokuGameController extends ChangeNotifier {
     _six = null;
     _twelve = null;
     _solutionValues = null;
+    _notesMode = false;
+    _undoStack.clear();
+    _redoStack.clear();
+    _checkpoint = null;
+    _activeHint = null;
+    _hintCardVisible = false;
+    _lastMistakeAnalysis = null;
+    _conflictCells.clear();
+    _notes.clear();
     elapsedLabelNotifier.value = '00:00';
     notifyListeners();
     unawaited(_clearSavedGame());
 
     try {
       if (_usesSix) {
-        final bundle = SudokuSixBundle.generate(_difficulty);
+        final bundle = SudokuSixBundle.generate(
+          _difficulty,
+          clueTarget: customClueTarget,
+        );
         if (genId != _genToken) return;
         _six = bundle;
         _solutionValues = bundle.solution
@@ -256,8 +425,9 @@ class SudokuGameController extends ChangeNotifier {
         _twelve = null;
       } else if (_usesTwelve) {
         final diff = _difficulty;
+        final clueTarget = customClueTarget;
         final grids = await Isolate.run(() {
-          final b = SudokuTwelveBundle.generate(diff);
+          final b = SudokuTwelveBundle.generate(diff, clueTarget: clueTarget);
           return (
             puzzle: [for (final r in b.grid) List<int>.from(r)],
             solution: [for (final r in b.solution) List<int>.from(r)],
@@ -303,6 +473,8 @@ class SudokuGameController extends ChangeNotifier {
 
     if (genId != _genToken) return;
     _loading = false;
+    _resetNotesForGrid();
+    if (_autoNotes) _recomputeAutoNotes();
     _startClock();
     notifyListeners();
     unawaited(_persistSnapshot());
@@ -330,6 +502,15 @@ class SudokuGameController extends ChangeNotifier {
     _six = null;
     _twelve = null;
     _solutionValues = null;
+    _notesMode = false;
+    _undoStack.clear();
+    _redoStack.clear();
+    _checkpoint = null;
+    _activeHint = null;
+    _hintCardVisible = false;
+    _lastMistakeAnalysis = null;
+    _conflictCells.clear();
+    _notes.clear();
     elapsedLabelNotifier.value = _formatDuration(
       Duration(milliseconds: saved.elapsedMs),
     );
@@ -395,6 +576,21 @@ class SudokuGameController extends ChangeNotifier {
 
     if (genId != _genToken) return;
     _loading = false;
+    _resetNotesForGrid();
+    final dim = puzzleDimension;
+    final restoredNotes = saved.notesGrid;
+    final hasSavedNotes =
+        restoredNotes.length == dim &&
+        restoredNotes.every((row) => row.length == dim);
+    if (hasSavedNotes) {
+      for (var r = 0; r < dim; r++) {
+        for (var c = 0; c < dim; c++) {
+          _notes[r * dim + c] = restoredNotes[r][c].toSet();
+        }
+      }
+    } else if (_autoNotes) {
+      _recomputeAutoNotes();
+    }
     _startClock(initialOffset: Duration(milliseconds: saved.elapsedMs));
     notifyListeners();
   }
@@ -430,68 +626,120 @@ class SudokuGameController extends ChangeNotifier {
     if (row == null || col == null) return;
     if (isGiven(row, col)) return;
 
-    final b = _board;
-    if (b != null) {
-      final ok = b.trySetAt(row: row, col: col, value: digit);
-      if (!ok) {
-        _registerMistake();
-        return;
-      }
-      if (b.isComplete) {
-        _stopClockForTerminalState();
-        _pendingOutcome = SudokuGameOutcome.won;
-      }
-      _clearHighlightIfThatDigitIsComplete();
+    final dim = puzzleDimension;
+
+    if (_notesMode) {
+      if (cellAt(row, col) != 0) return;
+      if (digit < 1 || digit > maxDigit) return;
+      _ensureNotesSize();
+      _pushUndo();
+      final notes = _notes[row * dim + col];
+      if (!notes.add(digit)) notes.remove(digit);
+      _conflictCells.clear();
+      _lastMistakeAnalysis = null;
+      if (_activeHint != null && !_hintCardVisible) _activeHint = null;
       notifyListeners();
-      _persistOrClearIfWon();
+      unawaited(_persistSnapshot());
       return;
     }
 
-    final s = _six;
-    if (s != null) {
-      final g = s.grid;
-      final old = g[row][col];
-      g[row][col] = 0;
-      final ok = SudokuSixBundle.validPlacement(g, row, col, digit);
-      if (!ok) {
-        g[row][col] = old;
-        _registerMistake();
-        return;
-      }
-      g[row][col] = digit;
-      if (SudokuSixBundle.gridSolvedAndValid(g)) {
-        _stopClockForTerminalState();
-        _pendingOutcome = SudokuGameOutcome.won;
-      }
-      _clearHighlightIfThatDigitIsComplete();
-      notifyListeners();
-      _persistOrClearIfWon();
+    if (digit < 1 || digit > maxDigit) return;
+    final grid = _currentGrid();
+    final conflicts = SudokuLogic.conflictsFor(
+      grid,
+      row,
+      col,
+      digit,
+      boxRows: boxRowsResolved,
+      boxCols: boxColsResolved,
+    );
+    final sol = _solutionValues;
+    final strictMismatch =
+        _strictMistakes && sol != null && sol[row][col] != digit;
+    if (conflicts.isNotEmpty || strictMismatch) {
+      _registerMistake(row: row, col: col, digit: digit, grid: grid);
       return;
     }
 
-    final t = _twelve;
-    if (t != null) {
-      final g = t.grid;
-      final old = g[row][col];
-      g[row][col] = 0;
-      final ok = SudokuTwelveBundle.validPlacement(g, row, col, digit);
-      if (!ok) {
-        g[row][col] = old;
-        _registerMistake();
-        return;
-      }
-      g[row][col] = digit;
-      if (SudokuTwelveBundle.gridSolvedAndValid(g)) {
-        _stopClockForTerminalState();
-        _pendingOutcome = SudokuGameOutcome.won;
-      }
-      _clearHighlightIfThatDigitIsComplete();
-      notifyListeners();
-      _persistOrClearIfWon();
+    _pushUndo();
+    final applied = _setCellDirect(row, col, digit);
+    if (!applied) {
+      _undoStack.removeLast();
+      _registerMistake(row: row, col: col, digit: digit, grid: grid);
+      return;
     }
+    _error = null;
+    _onCellFilledCommon(row, col, digit);
   }
 
-  void _registerMistake() {
+  bool _setCellDirect(int row, int col, int value) {
+    final b = _board;
+    if (b != null) {
+      try {
+        b.setAt(row: row, col: col, value: value);
+        return true;
+      } on ArgumentError {
+        return false;
+      }
+    }
+    final s = _six;
+    if (s != null) {
+      s.grid[row][col] = value;
+      return true;
+    }
+    final t = _twelve;
+    if (t != null) {
+      t.grid[row][col] = value;
+      return true;
+    }
+    return false;
+  }
+
+  void _onCellFilledCommon(int row, int col, int digit) {
+    final dim = puzzleDimension;
+    _ensureNotesSize();
+    _notes[row * dim + col].clear();
+    if (_autoNotes) {
+      _recomputeAutoNotes();
+    } else {
+      _removePeerNotes(row, col, digit);
+    }
+    _conflictCells.clear();
+    _lastMistakeAnalysis = null;
+    _activeHint = null;
+    _hintCardVisible = false;
+    _clearHighlightIfThatDigitIsComplete();
+    _checkCompletionAfterMutation();
+    notifyListeners();
+    _persistOrClearIfWon();
+  }
+
+  void _registerMistake({
+    required int row,
+    required int col,
+    required int digit,
+    required List<List<int>> grid,
+  }) {
+    final dim = puzzleDimension;
+    final analysis = SudokuLogic.analyzeMistake(
+      grid,
+      row,
+      col,
+      digit,
+      boxRows: boxRowsResolved,
+      boxCols: boxColsResolved,
+    );
+    _lastMistakeAnalysis = analysis;
+    _conflictCells
+      ..clear()
+      ..add(row * dim + col);
+    if (_errorHighlighting) {
+      for (final conflict in analysis.conflicts) {
+        _conflictCells.add(conflict.cell.row * dim + conflict.cell.col);
+      }
+    }
+    _activeHint = null;
+    _hintCardVisible = false;
     _mistakes++;
     if (_mistakes >= maxMistakes) {
       _stopClockForTerminalState();
@@ -523,36 +771,372 @@ class SudokuGameController extends ChangeNotifier {
     final col = _selectedCol;
     if (row == null || col == null) return;
     if (isGiven(row, col)) return;
+    if (cellAt(row, col) == 0 &&
+        notesAt(row, col).isEmpty &&
+        _conflictCells.isEmpty) {
+      return;
+    }
 
+    final dim = puzzleDimension;
+    _pushUndo();
+    _setCellDirect(row, col, 0);
+    _ensureNotesSize();
+    _notes[row * dim + col].clear();
+    if (_autoNotes) _recomputeAutoNotes();
+    _highlightDigit = null;
+    _conflictCells.clear();
+    _lastMistakeAnalysis = null;
+    _activeHint = null;
+    _hintCardVisible = false;
+    notifyListeners();
+    unawaited(_persistSnapshot());
+  }
+
+  // ---------------------------------------------------------------------
+  // Notes
+  // ---------------------------------------------------------------------
+
+  void _ensureNotesSize() {
+    final dim = puzzleDimension;
+    final needed = dim * dim;
+    while (_notes.length < needed) {
+      _notes.add(<int>{});
+    }
+    if (_notes.length > needed) {
+      _notes.removeRange(needed, _notes.length);
+    }
+  }
+
+  void _resetNotesForGrid() {
+    final dim = puzzleDimension;
+    _notes
+      ..clear()
+      ..addAll(List.generate(dim * dim, (_) => <int>{}));
+  }
+
+  void _recomputeAutoNotes() {
+    if (!hasPlayableGrid) return;
+    final dim = puzzleDimension;
+    _ensureNotesSize();
+    final grid = _currentGrid();
+    final candidates = SudokuLogic.computeCandidates(
+      grid,
+      boxRows: boxRowsResolved,
+      boxCols: boxColsResolved,
+    );
+    for (var r = 0; r < dim; r++) {
+      for (var c = 0; c < dim; c++) {
+        _notes[r * dim + c] = grid[r][c] == 0
+            ? Set<int>.from(candidates[r][c])
+            : <int>{};
+      }
+    }
+  }
+
+  void _removePeerNotes(int row, int col, int digit) {
+    final dim = puzzleDimension;
+    _ensureNotesSize();
+    for (var i = 0; i < dim; i++) {
+      if (i != col) _notes[row * dim + i].remove(digit);
+      if (i != row) _notes[i * dim + col].remove(digit);
+    }
+    final br = (row ~/ boxRowsResolved) * boxRowsResolved;
+    final bc = (col ~/ boxColsResolved) * boxColsResolved;
+    for (var r = br; r < br + boxRowsResolved; r++) {
+      for (var c = bc; c < bc + boxColsResolved; c++) {
+        if (r == row && c == col) continue;
+        _notes[r * dim + c].remove(digit);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Undo / redo
+  // ---------------------------------------------------------------------
+
+  _BoardSnapshot _captureSnapshot() {
+    final dim = puzzleDimension;
+    _ensureNotesSize();
+    return _BoardSnapshot(
+      grid: [
+        for (var r = 0; r < dim; r++)
+          [for (var c = 0; c < dim; c++) cellAt(r, c)],
+      ],
+      notes: [for (final set in _notes) Set<int>.from(set)],
+      selectedRow: _selectedRow,
+      selectedCol: _selectedCol,
+      highlightDigit: _highlightDigit,
+    );
+  }
+
+  void _pushUndo() {
+    if (!hasPlayableGrid) return;
+    _undoStack.add(_captureSnapshot());
+    if (_undoStack.length > _maxUndoDepth) _undoStack.removeAt(0);
+    _redoStack.clear();
+  }
+
+  void undo() {
+    if (!canUndo) return;
+    final current = _captureSnapshot();
+    final previous = _undoStack.removeLast();
+    _redoStack.add(current);
+    if (_redoStack.length > _maxUndoDepth) _redoStack.removeAt(0);
+    _restoreSnapshot(previous);
+    notifyListeners();
+    unawaited(_persistSnapshot());
+  }
+
+  void redo() {
+    if (!canRedo) return;
+    final current = _captureSnapshot();
+    final next = _redoStack.removeLast();
+    _undoStack.add(current);
+    if (_undoStack.length > _maxUndoDepth) _undoStack.removeAt(0);
+    _restoreSnapshot(next);
+    notifyListeners();
+    unawaited(_persistSnapshot());
+  }
+
+  /// Saves the current board, notes and selection as a checkpoint.
+  void setCheckpoint() {
+    if (!canPlay) return;
+    _checkpoint = _captureSnapshot();
+    notifyListeners();
+  }
+
+  /// Returns to the last checkpoint, undoing every move made since.
+  void undoToCheckpoint() {
+    final target = _checkpoint;
+    if (!canPlay || target == null) return;
+    final current = _captureSnapshot();
+    _undoStack.add(current);
+    if (_undoStack.length > _maxUndoDepth) _undoStack.removeAt(0);
+    _redoStack.clear();
+    _restoreSnapshot(target);
+    notifyListeners();
+    unawaited(_persistSnapshot());
+  }
+
+  void _restoreSnapshot(_BoardSnapshot snapshot) {
+    _applyGridToBoard(snapshot.grid);
+    _notes
+      ..clear()
+      ..addAll(snapshot.notes.map(Set<int>.from));
+    _selectedRow = snapshot.selectedRow;
+    _selectedCol = snapshot.selectedCol;
+    _highlightDigit = snapshot.highlightDigit;
+    _conflictCells.clear();
+    _lastMistakeAnalysis = null;
+    _activeHint = null;
+    _hintCardVisible = false;
+  }
+
+  void _applyGridToBoard(List<List<int>> grid) {
     final b = _board;
     if (b != null) {
-      try {
-        b.setAt(row: row, col: col, value: 0);
-      } on ArgumentError {
-        return;
+      final dim = b.dimension;
+      // Two passes avoid transient conflicts when swapping values around.
+      for (var r = 0; r < dim; r++) {
+        for (var c = 0; c < dim; c++) {
+          if (isGiven(r, c)) continue;
+          if (b.getAt(row: r, col: c) != 0) {
+            try {
+              b.setAt(row: r, col: c, value: 0);
+            } on ArgumentError {
+              // Ignore best-effort restore errors.
+            }
+          }
+        }
       }
-      _highlightDigit = null;
-      notifyListeners();
-      unawaited(_persistSnapshot());
+      for (var r = 0; r < dim; r++) {
+        for (var c = 0; c < dim; c++) {
+          final v = grid[r][c];
+          if (isGiven(r, c) || v == 0) continue;
+          try {
+            b.setAt(row: r, col: c, value: v);
+          } on ArgumentError {
+            // Ignore best-effort restore errors.
+          }
+        }
+      }
       return;
     }
     final s = _six;
     if (s != null) {
-      s.grid[row][col] = 0;
-      _highlightDigit = null;
-      notifyListeners();
-      unawaited(_persistSnapshot());
+      _copyGridInto(grid, s.grid);
       return;
     }
     final t = _twelve;
     if (t != null) {
-      t.grid[row][col] = 0;
-      _highlightDigit = null;
-      notifyListeners();
-      unawaited(_persistSnapshot());
+      _copyGridInto(grid, t.grid);
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Hints
+  // ---------------------------------------------------------------------
+
+  /// Finds the next logical hint without modifying the board.
+  ///
+  /// If a cell is selected and a technique can resolve it, that hint is
+  /// returned; otherwise the easiest next move is recommended. When no listed
+  /// technique can progress, the hint falls back to the stored solution and
+  /// says so explicitly.
+  SudokuHint? computeSmartHint() {
+    if (!canPlay) return null;
+    final grid = _currentGrid();
+    SudokuCellRef? preferred;
+    final row = _selectedRow;
+    final col = _selectedCol;
+    if (row != null &&
+        col != null &&
+        !isGiven(row, col) &&
+        cellAt(row, col) == 0) {
+      preferred = SudokuCellRef(row, col);
+    }
+
+    SudokuHint? hint = SudokuLogic.findNextHint(
+      grid,
+      boxRows: boxRowsResolved,
+      boxCols: boxColsResolved,
+      preferredCell: preferred,
+    );
+
+    if (hint == null) {
+      final sol = _solutionValues;
+      if (sol == null) return null;
+      SudokuCellRef? fallback = preferred;
+      if (fallback == null || grid[fallback.row][fallback.col] != 0) {
+        outer:
+        for (var r = 0; r < grid.length; r++) {
+          for (var c = 0; c < grid.length; c++) {
+            if (grid[r][c] == 0) {
+              fallback = SudokuCellRef(r, c);
+              break outer;
+            }
+          }
+        }
+      }
+      if (fallback == null) return null;
+      final value = sol[fallback.row][fallback.col];
+      hint = SudokuHint(
+        technique: SudokuTechnique.solutionReveal,
+        title: SudokuTechnique.solutionReveal.label,
+        explanation:
+            'No listed technique can progress from the current board, so '
+            'this hint uses the stored solution: $fallback = $value.',
+        steps: [
+          'The logical techniques could not find a safe deduction.',
+          'The puzzle solution says $value belongs in $fallback.',
+        ],
+        target: fallback,
+        value: value,
+        highlightCells: [fallback],
+        unitCells: SudokuLogic.peersOf(
+          fallback,
+          puzzleDimension,
+          boxRowsResolved,
+          boxColsResolved,
+        ),
+      );
+    }
+
+    _activeHint = hint;
+    _hintCardVisible = true;
+    _hintToken++;
+    notifyListeners();
+    return hint;
+  }
+
+  /// Applies the active smart hint (placement or candidate elimination).
+  bool applySmartHint() {
+    final hint = _activeHint;
+    if (hint == null || !canPlay) return false;
+    final dim = puzzleDimension;
+    _ensureNotesSize();
+
+    if (hint.isPlacement) {
+      final target = hint.target!;
+      final value = hint.value!;
+      if (isGiven(target.row, target.col) ||
+          cellAt(target.row, target.col) != 0) {
+        _activeHint = null;
+        _hintCardVisible = false;
+        notifyListeners();
+        return false;
+      }
+      final grid = _currentGrid();
+      final conflicts = SudokuLogic.conflictsFor(
+        grid,
+        target.row,
+        target.col,
+        value,
+        boxRows: boxRowsResolved,
+        boxCols: boxColsResolved,
+      );
+      if (conflicts.isNotEmpty) {
+        _error =
+            'That hint conflicts with a number already on the board. Undo or '
+            'erase the wrong entry first.';
+        notifyListeners();
+        return false;
+      }
+      _pushUndo();
+      final applied = _setCellDirect(target.row, target.col, value);
+      if (!applied) {
+        _undoStack.removeLast();
+        return false;
+      }
+      _hintsUsed++;
+      _notes[target.row * dim + target.col].clear();
+      if (_autoNotes) {
+        _recomputeAutoNotes();
+      } else {
+        _removePeerNotes(target.row, target.col, value);
+      }
+      _error = null;
+      _conflictCells.clear();
+      _lastMistakeAnalysis = null;
+      _activeHint = null;
+      _hintCardVisible = false;
+      _hintToken++;
+      _highlightDigit = value;
+      _clearHighlightIfThatDigitIsComplete();
+      _checkCompletionAfterMutation();
+      notifyListeners();
+      _persistOrClearIfWon();
+      return true;
+    }
+
+    if (hint.isElimination) {
+      _pushUndo();
+      for (final elimination in hint.eliminations) {
+        final idx = elimination.cell.row * dim + elimination.cell.col;
+        if (idx >= 0 && idx < _notes.length) {
+          _notes[idx].removeAll(elimination.digits);
+        }
+      }
+      _hintsUsed++;
+      _activeHint = null;
+      _hintCardVisible = false;
+      _hintToken++;
+      notifyListeners();
+      unawaited(_persistSnapshot());
+      return true;
+    }
+    return false;
+  }
+
+  void dismissHint() {
+    if (_activeHint == null && !_hintCardVisible) return;
+    _activeHint = null;
+    _hintCardVisible = false;
+    notifyListeners();
+  }
+
+  /// Fills the selected empty cell from the stored solution (the existing
+  /// "Cubby hint" button behavior).
   void applyHint() {
     if (!canPlay) return;
     final row = _selectedRow;
@@ -563,52 +1147,122 @@ class SudokuGameController extends ChangeNotifier {
     final sol = _solutionValues;
     if (sol == null) return;
     final target = sol[row][col];
+    final grid = _currentGrid();
+    final conflicts = SudokuLogic.conflictsFor(
+      grid,
+      row,
+      col,
+      target,
+      boxRows: boxRowsResolved,
+      boxCols: boxColsResolved,
+    );
+    if (conflicts.isNotEmpty) {
+      _error = 'A wrong number is blocking this hint. Erase or undo it first.';
+      notifyListeners();
+      return;
+    }
 
+    final dim = puzzleDimension;
+    _pushUndo();
+    final applied = _setCellDirect(row, col, target);
+    if (!applied) {
+      _undoStack.removeLast();
+      return;
+    }
+    _hintsUsed++;
+    _ensureNotesSize();
+    _notes[row * dim + col].clear();
+    if (_autoNotes) {
+      _recomputeAutoNotes();
+    } else {
+      _removePeerNotes(row, col, target);
+    }
+    _highlightDigit = target;
+    _error = null;
+    _conflictCells.clear();
+    _lastMistakeAnalysis = null;
+    _clearHighlightIfThatDigitIsComplete();
+    _checkCompletionAfterMutation();
+
+    final targetRef = SudokuCellRef(row, col);
+    _activeHint = SudokuHint(
+      technique: SudokuTechnique.solutionReveal,
+      title: SudokuTechnique.solutionReveal.label,
+      explanation:
+          'Cubby hint filled $targetRef with $target from the stored puzzle '
+          'solution.',
+      steps: [
+        'You asked for the answer for $targetRef.',
+        'The puzzle solution is $target.',
+      ],
+      target: targetRef,
+      value: target,
+      highlightCells: [targetRef],
+      unitCells: SudokuLogic.peersOf(
+        targetRef,
+        dim,
+        boxRowsResolved,
+        boxColsResolved,
+      ),
+    );
+    _hintCardVisible = false;
+    _hintToken++;
+    notifyListeners();
+    _persistOrClearIfWon();
+  }
+
+  /// Fills every empty cell from the stored solution and completes the game.
+  void revealFullSolution() {
+    if (!canPlay) return;
+    final sol = _solutionValues;
+    if (sol == null) return;
+    final dim = puzzleDimension;
+    final grid = _currentGrid();
+    var emptyCount = 0;
+    for (var r = 0; r < dim; r++) {
+      for (var c = 0; c < dim; c++) {
+        if (!isGiven(r, c) && grid[r][c] == 0) emptyCount++;
+      }
+    }
+    _pushUndo();
+    _applyGridToBoard(sol);
+    _hintsUsed += emptyCount;
+    _ensureNotesSize();
+    for (var i = 0; i < _notes.length; i++) {
+      _notes[i].clear();
+    }
+    _highlightDigit = null;
+    _error = null;
+    _conflictCells.clear();
+    _lastMistakeAnalysis = null;
+    _activeHint = null;
+    _hintCardVisible = false;
+    _stopClockForTerminalState();
+    _pendingOutcome = SudokuGameOutcome.won;
+    notifyListeners();
+    unawaited(_clearSavedGame());
+  }
+
+  void _checkCompletionAfterMutation() {
     final b = _board;
     if (b != null) {
-      try {
-        b.setAt(row: row, col: col, value: target);
-      } on ArgumentError {
-        return;
-      }
-      _highlightDigit = target;
-      _hintsUsed++;
-      if (b.isComplete) {
-        _stopClockForTerminalState();
-        _pendingOutcome = SudokuGameOutcome.won;
-      }
-      _clearHighlightIfThatDigitIsComplete();
-      notifyListeners();
-      _persistOrClearIfWon();
+      if (b.isComplete) _markWon();
       return;
     }
     final s = _six;
     if (s != null) {
-      s.grid[row][col] = target;
-      _highlightDigit = target;
-      _hintsUsed++;
-      if (SudokuSixBundle.gridSolvedAndValid(s.grid)) {
-        _stopClockForTerminalState();
-        _pendingOutcome = SudokuGameOutcome.won;
-      }
-      _clearHighlightIfThatDigitIsComplete();
-      notifyListeners();
-      _persistOrClearIfWon();
+      if (SudokuSixBundle.gridSolvedAndValid(s.grid)) _markWon();
       return;
     }
     final t = _twelve;
     if (t != null) {
-      t.grid[row][col] = target;
-      _highlightDigit = target;
-      _hintsUsed++;
-      if (SudokuTwelveBundle.gridSolvedAndValid(t.grid)) {
-        _stopClockForTerminalState();
-        _pendingOutcome = SudokuGameOutcome.won;
-      }
-      _clearHighlightIfThatDigitIsComplete();
-      notifyListeners();
-      _persistOrClearIfWon();
+      if (SudokuTwelveBundle.gridSolvedAndValid(t.grid)) _markWon();
     }
+  }
+
+  void _markWon() {
+    _stopClockForTerminalState();
+    _pendingOutcome = SudokuGameOutcome.won;
   }
 
   static int _countDigitFludoku(Board b, int digit) {
@@ -747,6 +1401,11 @@ class SudokuGameController extends ChangeNotifier {
       dim,
       (r) => List.generate(dim, (c) => cellAt(r, c)),
     );
+    _ensureNotesSize();
+    final notes = List.generate(
+      dim,
+      (r) => List.generate(dim, (c) => (_notes[r * dim + c].toList()..sort())),
+    );
     return SudokuSavedGame(
       dimension: dim,
       difficultyKey: _difficulty.name,
@@ -760,6 +1419,7 @@ class SudokuGameController extends ChangeNotifier {
       currentGrid: current,
       solutionGrid: _solutionValues!,
       savedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+      notesGrid: notes,
     );
   }
 
@@ -786,6 +1446,7 @@ class SudokuGameController extends ChangeNotifier {
   void dispose() {
     _genToken++;
     _tickTimer?.cancel();
+    _gameClock?.stop();
     elapsedLabelNotifier.dispose();
     super.dispose();
   }

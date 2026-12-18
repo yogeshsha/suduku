@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:upgrader/upgrader.dart';
 
 import '../../../../route_observer.dart';
+import '../../../../settings/gameplay_settings.dart';
 import '../../../../theme/sudoku_game_colors.dart';
 import '../../../../theme/theme_mode_picker_button.dart';
 import '../../../../update/cubby_update_messages.dart';
+import '../../../premium/application/entitlement_controller.dart';
+import '../../../premium/domain/premium_feature.dart';
+import '../../../premium/presentation/premium_features_page.dart';
 import '../../data/game_save_repository.dart';
 import '../../domain/game_difficulty.dart';
 import '../../domain/sudoku_board_size.dart';
@@ -17,8 +21,10 @@ import '../widgets/how_to_play.dart';
 import '../widgets/mascot.dart';
 import '../widgets/pressable_scale.dart';
 import '../widgets/pulse_loop.dart';
+import 'gameplay_settings_page.dart';
 import 'sudoku_game_page.dart';
 import 'sudoku_history_page.dart';
+import 'sudoku_stats_page.dart';
 
 /// Landing screen: rules summary, difficulty, and navigation to play.
 class SudokuHomePage extends StatefulWidget {
@@ -82,11 +88,25 @@ class _SudokuHomePageState extends State<SudokuHomePage> with RouteAware {
     setState(() => _savedGame = repo.readSync());
   }
 
+  int? _customClueTargetFor(SudokuBoardSize size) {
+    final settings = InheritedGameplaySettings.of(context);
+    final entitlements = InheritedEntitlements.of(context);
+    if (!settings.customDifficultyEnabled) return null;
+    if (!entitlements.isUnlocked(PremiumFeature.customDifficulty)) return null;
+    if (size == SudokuBoardSize.dim6) return settings.customClues6;
+    if (size == SudokuBoardSize.dim12) return settings.customClues12;
+    return null;
+  }
+
   void _openGame() {
+    final clueTarget = _customClueTargetFor(_boardSize);
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (context) =>
-            SudokuGamePage(difficulty: _difficulty, boardSize: _boardSize),
+        builder: (context) => SudokuGamePage(
+          difficulty: _difficulty,
+          boardSize: _boardSize,
+          customClueTarget: clueTarget,
+        ),
       ),
     );
   }
@@ -141,6 +161,7 @@ class _SudokuHomePageState extends State<SudokuHomePage> with RouteAware {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final gameColors = context.gameColors;
+    final customClueTarget = _customClueTargetFor(_boardSize);
 
     return UpgradeAlert(
       upgrader: _upgrader,
@@ -484,6 +505,44 @@ class _SudokuHomePageState extends State<SudokuHomePage> with RouteAware {
                           textAlign: TextAlign.center,
                         ),
                       ),
+                      if (customClueTarget != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colorScheme.tertiaryContainer.withValues(
+                              alpha: 0.65,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.tune_rounded,
+                                size: 16,
+                                color: colorScheme.onTertiaryContainer,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'Custom difficulty: $customClueTarget clues '
+                                  'for ${_boardSize.label}',
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onTertiaryContainer,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -555,6 +614,69 @@ class _SudokuHomePageState extends State<SudokuHomePage> with RouteAware {
                       label: const Text('Trophy Room'),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FadeSlideIn(
+                  index: 5,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: PressableScale(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(
+                                context,
+                              ).push<void>(SudokuStatsPage.route());
+                            },
+                            icon: const Icon(Icons.bar_chart_rounded),
+                            label: const Text('Statistics'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: PressableScale(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(
+                                context,
+                              ).push<void>(GameplaySettingsPage.route());
+                            },
+                            icon: const Icon(Icons.tune_rounded),
+                            label: const Text('Settings'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FadeSlideIn(
+                  index: 6,
+                  child: PressableScale(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(
+                          context,
+                        ).push<void>(PremiumFeaturesPage.route());
+                      },
+                      icon: const Icon(Icons.workspace_premium_rounded),
+                      label: const Text('Cubby Pro & features'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        foregroundColor: colorScheme.secondary,
+                        side: BorderSide(
+                          color: colorScheme.secondary.withValues(alpha: 0.5),
+                        ),
                       ),
                     ),
                   ),

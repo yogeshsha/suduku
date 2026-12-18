@@ -60,10 +60,8 @@ class AnimatedSuccessDialog extends StatelessWidget {
                 tween: Tween(begin: 0, end: i < stars ? 1 : 0.3),
                 duration: Duration(milliseconds: 320 + i * 120),
                 curve: Curves.elasticOut,
-                builder: (context, t, child) => Transform.scale(
-                  scale: 0.6 + 0.4 * t,
-                  child: child,
-                ),
+                builder: (context, t, child) =>
+                    Transform.scale(scale: 0.6 + 0.4 * t, child: child),
                 child: Icon(
                   Icons.star_rounded,
                   size: 34,

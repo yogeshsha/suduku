@@ -160,7 +160,13 @@ class SudokuSixBundle {
   };
 
   /// Builds a puzzle with a unique solution (fast on 6×6).
-  static SudokuSixBundle generate(GameDifficulty difficulty) {
+  ///
+  /// [clueTarget] overrides the difficulty preset for custom difficulty;
+  /// values are clamped to a solvable range.
+  static SudokuSixBundle generate(
+    GameDifficulty difficulty, {
+    int? clueTarget,
+  }) {
     final rnd = Random();
     List<List<int>>? solution;
     for (var attempt = 0; attempt < 100; attempt++) {
@@ -179,7 +185,7 @@ class SudokuSixBundle {
       }
     }
     cells.shuffle(rnd);
-    final target = _targetClues(difficulty);
+    final target = clueTarget?.clamp(12, 32) ?? _targetClues(difficulty);
     for (final (r, c) in cells) {
       if (_countClues(puzzle) <= target) break;
       final keep = puzzle[r][c];

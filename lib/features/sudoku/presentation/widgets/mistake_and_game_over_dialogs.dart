@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/game_difficulty.dart';
+import '../../domain/sudoku_logic.dart';
 import 'hearts_row.dart';
 import 'mascot.dart';
 
@@ -10,10 +11,16 @@ class MistakeFeedbackDialog extends StatelessWidget {
     super.key,
     required this.mistakes,
     required this.maxMistakes,
+    this.analysis,
+    this.showDetailedAnalysis = false,
   });
 
   final int mistakes;
   final int maxMistakes;
+
+  /// Optional explanation of the conflicting row, column or box.
+  final SudokuMistakeAnalysis? analysis;
+  final bool showDetailedAnalysis;
 
   @override
   Widget build(BuildContext context) {
@@ -45,9 +52,22 @@ class MistakeFeedbackDialog extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'That number conflicts with Sudoku rules for this row, column, or box.',
+            showDetailedAnalysis && analysis != null
+                ? analysis!.explanation
+                : 'That number conflicts with Sudoku rules for this row, column, or box.',
             style: theme.textTheme.bodyLarge?.copyWith(height: 1.35),
           ),
+          if (showDetailedAnalysis &&
+              analysis != null &&
+              analysis!.conflicts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Conflicting cells are highlighted on the board.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -112,6 +132,8 @@ Future<void> showMistakeFeedbackDialog({
   required BuildContext context,
   required int mistakes,
   required int maxMistakes,
+  SudokuMistakeAnalysis? analysis,
+  bool showDetailedAnalysis = false,
 }) {
   return showGeneralDialog<void>(
     context: context,
@@ -122,6 +144,8 @@ Future<void> showMistakeFeedbackDialog({
       return MistakeFeedbackDialog(
         mistakes: mistakes,
         maxMistakes: maxMistakes,
+        analysis: analysis,
+        showDetailedAnalysis: showDetailedAnalysis,
       );
     },
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {

@@ -74,10 +74,35 @@ Future<void> showHowToPlay(BuildContext context) {
                 _Section(
                   title: 'Hints & erase',
                   body:
-                      'Use Hint to fill the selected empty cell with the '
-                      'correct answer (counts toward your hint total in '
-                      'history). Erase clears your entry in the selected cell.',
+                      'Use Cubby hint to fill the selected empty cell with the '
+                      'correct answer from the solution (counts toward your '
+                      'hint total in history). Coach finds a logical next move '
+                      'and explains the technique step by step. Erase clears '
+                      'your entry or pencil marks in the selected cell.',
                   icon: Icons.lightbulb_outline_rounded,
+                  colorScheme: colorScheme,
+                  theme: theme,
+                ),
+                _Section(
+                  title: 'Notes & auto notes',
+                  body:
+                      'Tap Notes to switch the number pad into pencil marks: '
+                      'tap a digit to add or remove a candidate in the selected '
+                      'empty cell. Enable Automatic notes in Settings to keep '
+                      'every cell filled with its current candidates after each '
+                      'move.',
+                  icon: Icons.edit_note_rounded,
+                  colorScheme: colorScheme,
+                  theme: theme,
+                ),
+                _Section(
+                  title: 'Undo, redo & checkpoints',
+                  body:
+                      'Undo and Redo step through your placements, erases and '
+                      'notes. From the game menu you can Set checkpoint before '
+                      'a risky guess and Undo to checkpoint to return in one '
+                      'step.',
+                  icon: Icons.undo_rounded,
                   colorScheme: colorScheme,
                   theme: theme,
                 ),

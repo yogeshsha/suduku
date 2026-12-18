@@ -16,6 +16,7 @@ class SudokuSavedGame {
     required this.currentGrid,
     required this.solutionGrid,
     required this.savedAtEpochMs,
+    this.notesGrid = const [],
   });
 
   /// Grid edge length (4, 6, 9, 12).
@@ -39,6 +40,11 @@ class SudokuSavedGame {
 
   final int savedAtEpochMs;
 
+  /// Pencil marks per cell: `[row][col]` is the sorted list of candidates.
+  /// Optional for backward compatibility with saves created before notes
+  /// existed; an empty outer list means "no notes".
+  final List<List<List<int>>> notesGrid;
+
   GameDifficulty get difficulty => gameDifficultyFromName(difficultyKey);
 
   Duration get elapsed => Duration(milliseconds: elapsedMs);
@@ -56,6 +62,7 @@ class SudokuSavedGame {
     'currentGrid': currentGrid,
     'solutionGrid': solutionGrid,
     'savedAtEpochMs': savedAtEpochMs,
+    'notesGrid': notesGrid,
   };
 
   factory SudokuSavedGame.fromJson(Map<String, dynamic> json) {
@@ -72,16 +79,32 @@ class SudokuSavedGame {
       currentGrid: _gridFromJson(json['currentGrid']),
       solutionGrid: _gridFromJson(json['solutionGrid']),
       savedAtEpochMs: (json['savedAtEpochMs'] as num).toInt(),
+      notesGrid: _notesFromJson(json['notesGrid']),
     );
+  }
+
+  static List<List<List<int>>> _notesFromJson(Object? raw) {
+    if (raw == null) return const [];
+    final rows = raw as List<dynamic>;
+    return rows
+        .map(
+          (row) => (row as List<dynamic>)
+              .map(
+                (cell) => (cell as List<dynamic>)
+                    .map((v) => (v as num).toInt())
+                    .toList(),
+              )
+              .toList(),
+        )
+        .toList();
   }
 
   static List<List<int>> _gridFromJson(Object? raw) {
     final rows = raw as List<dynamic>;
     return rows
         .map(
-          (row) => (row as List<dynamic>)
-              .map((v) => (v as num).toInt())
-              .toList(),
+          (row) =>
+              (row as List<dynamic>).map((v) => (v as num).toInt()).toList(),
         )
         .toList();
   }

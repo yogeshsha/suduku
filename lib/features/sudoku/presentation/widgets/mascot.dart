@@ -87,15 +87,35 @@ class _MascotPainter extends CustomPainter {
 
     switch (mood) {
       case MascotMood.idle:
-        canvas.drawCircle(const Offset(34, 36), 5.5, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          const Offset(34, 36),
+          5.5,
+          Paint()..color = Colors.white,
+        );
         canvas.drawCircle(const Offset(34, 36), 2.4, fill);
-        canvas.drawCircle(const Offset(82, 36), 5.5, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          const Offset(82, 36),
+          5.5,
+          Paint()..color = Colors.white,
+        );
         canvas.drawCircle(const Offset(82, 36), 2.4, fill);
-        _smile(canvas, face, const Offset(46, 76), const Offset(60, 92), const Offset(74, 76));
+        _smile(
+          canvas,
+          face,
+          const Offset(46, 76),
+          const Offset(60, 92),
+          const Offset(74, 76),
+        );
       case MascotMood.cheer:
         _arcUp(canvas, face, const Offset(34, 40));
         _arcUp(canvas, face, const Offset(82, 40));
-        _smile(canvas, face, const Offset(36, 74), const Offset(60, 102), const Offset(84, 74));
+        _smile(
+          canvas,
+          face,
+          const Offset(36, 74),
+          const Offset(60, 102),
+          const Offset(84, 74),
+        );
         final sparkle = Paint()
           ..color = gold
           ..strokeWidth = 3
@@ -114,10 +134,24 @@ class _MascotPainter extends CustomPainter {
         );
         canvas.drawLine(const Offset(22, 26), const Offset(38, 30), face);
         canvas.drawLine(const Offset(98, 26), const Offset(82, 30), face);
-        _smile(canvas, face, const Offset(52, 82), const Offset(60, 78), const Offset(68, 82));
-        canvas.drawCircle(const Offset(98, 20), 4, Paint()..color = tertiary.withValues(alpha: 0.7));
+        _smile(
+          canvas,
+          face,
+          const Offset(52, 82),
+          const Offset(60, 78),
+          const Offset(68, 82),
+        );
+        canvas.drawCircle(
+          const Offset(98, 20),
+          4,
+          Paint()..color = tertiary.withValues(alpha: 0.7),
+        );
       case MascotMood.thinking:
-        canvas.drawCircle(const Offset(34, 36), 5.5, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          const Offset(34, 36),
+          5.5,
+          Paint()..color = Colors.white,
+        );
         canvas.drawCircle(const Offset(34, 36), 2.4, fill);
         canvas.drawLine(const Offset(76, 36), const Offset(88, 36), face);
         canvas.drawLine(const Offset(50, 78), const Offset(70, 78), face);
@@ -129,7 +163,13 @@ class _MascotPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _smile(Canvas canvas, Paint paint, Offset start, Offset control, Offset end) {
+  void _smile(
+    Canvas canvas,
+    Paint paint,
+    Offset start,
+    Offset control,
+    Offset end,
+  ) {
     final path = Path()
       ..moveTo(start.dx, start.dy)
       ..quadraticBezierTo(control.dx, control.dy, end.dx, end.dy);

@@ -3,12 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../../route_observer.dart';
+import '../../../../settings/gameplay_settings.dart';
+import '../../../../theme/sudoku_game_colors.dart';
 import '../../../../theme/theme_mode_picker_button.dart';
+import '../../../premium/application/entitlement_controller.dart';
+import '../../../premium/domain/premium_feature.dart';
+import '../../../premium/presentation/premium_gate.dart';
 import '../../application/sudoku_game_controller.dart';
 import '../../data/tutorial_repository.dart';
 import '../../data/win_history_repository.dart';
 import '../../domain/game_difficulty.dart';
 import '../../domain/sudoku_board_size.dart';
+import '../../domain/sudoku_logic.dart';
 import '../../domain/sudoku_saved_game.dart';
 import '../../domain/sudoku_win_record.dart';
 import '../widgets/animated_success_dialog.dart';
@@ -32,6 +38,7 @@ class SudokuGamePage extends StatefulWidget {
     required this.difficulty,
     required this.boardSize,
     this.resumeData,
+    this.customClueTarget,
   });
 
   /// Re-enters a game previously captured by [SudokuGameController]'s
@@ -52,6 +59,9 @@ class SudokuGamePage extends StatefulWidget {
   /// puzzle.
   final SudokuSavedGame? resumeData;
 
+  /// Optional custom clue count for 6×6 and 12×12 games.
+  final int? customClueTarget;
+
   @override
   State<SudokuGamePage> createState() => _SudokuGamePageState();
 }
@@ -60,6 +70,7 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     with RouteAware, WidgetsBindingObserver {
   late final SudokuGameController _controller = SudokuGameController(
     boardSize: widget.boardSize,
+    customClueTarget: widget.customClueTarget,
   );
   bool _outcomeDialogScheduled = false;
   bool _mistakeDialogScheduled = false;
@@ -122,6 +133,17 @@ class _SudokuGamePageState extends State<SudokuGamePage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final gameplay = InheritedGameplaySettings.of(context);
+    final entitlements = InheritedEntitlements.of(context);
+    _controller.configureGameplay(
+      autoNotes:
+          gameplay.autoNotes &&
+          entitlements.isUnlocked(PremiumFeature.autoNotes),
+      errorHighlighting:
+          gameplay.errorHighlighting &&
+          entitlements.isUnlocked(PremiumFeature.errorHighlighting),
+      strictMistakes: gameplay.strictMistakes,
+    );
     if (_routeAwareSubscribed) return;
     final route = ModalRoute.of(context);
     if (route is PageRoute<dynamic>) {
@@ -275,11 +297,17 @@ class _SudokuGamePageState extends State<SudokuGamePage>
           if (_controller.pendingMistakeAck == null) return;
           final mistakes = _controller.mistakes;
           final maxMistakes = _controller.maxMistakes;
+          final analysis = _controller.lastMistakeAnalysis;
+          final showAnalysis = InheritedEntitlements.of(
+            context,
+          ).isUnlocked(PremiumFeature.mistakeAnalysis);
           _controller.consumeMistakeAck();
           await showMistakeFeedbackDialog(
             context: context,
             mistakes: mistakes,
             maxMistakes: maxMistakes,
+            analysis: analysis,
+            showDetailedAnalysis: showAnalysis,
           );
         } finally {
           if (mounted) {
@@ -541,6 +569,73 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     return true;
   }
 
+  void _undo() {
+    if (!ensureFeatureAccess(context, PremiumFeature.undoRedo)) return;
+    _controller.undo();
+  }
+
+  void _redo() {
+    if (!ensureFeatureAccess(context, PremiumFeature.undoRedo)) return;
+    _controller.redo();
+  }
+
+  void _toggleNotesMode() {
+    _controller.toggleNotesMode();
+  }
+
+  void _requestSmartHint() {
+    if (!ensureFeatureAccess(context, PremiumFeature.smartHints)) return;
+    if (!ensureFeatureAccess(context, PremiumFeature.techniqueCoach)) return;
+    _controller.computeSmartHint();
+  }
+
+  void _setCheckpoint() {
+    if (!_controller.canPlay) return;
+    _controller.setCheckpoint();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Checkpoint saved. Undo to checkpoint returns here.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
+  void _undoToCheckpoint() {
+    if (!ensureFeatureAccess(context, PremiumFeature.undoRedo)) return;
+    if (!_controller.canUndoToCheckpoint) return;
+    _controller.undoToCheckpoint();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Returned to checkpoint.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
+  Future<void> _showSolutionPreview() async {
+    if (!ensureFeatureAccess(context, PremiumFeature.solutionPreview)) return;
+    final solution = _controller.solutionGrid;
+    if (solution == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _SolutionPreviewDialog(
+        dimension: _controller.puzzleDimension,
+        boxRows: _controller.boxRowsResolved,
+        boxCols: _controller.boxColsResolved,
+        solution: solution,
+        canFill: _controller.canPlay,
+        onFill: () {
+          Navigator.of(ctx).pop();
+          _controller.revealFullSolution();
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -551,6 +646,9 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     final defeated = _controller.pendingOutcome == SudokuGameOutcome.lost;
     final mistakesRatio = (_controller.mistakes / _controller.maxMistakes)
         .clamp(0.0, 1.0);
+    final hintsAnimated = InheritedEntitlements.of(
+      context,
+    ).isUnlocked(PremiumFeature.hintAnimations);
 
     return PopScope(
       canPop: false,
@@ -573,6 +671,7 @@ class _SudokuGamePageState extends State<SudokuGamePage>
             err,
             defeated,
             mistakesRatio,
+            hintsAnimated,
           ),
           if (_tutorialActive)
             InteractiveGameTutorial(
@@ -597,6 +696,7 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     String? err,
     bool defeated,
     double mistakesRatio,
+    bool hintsAnimated,
   ) {
     return Scaffold(
       backgroundColor: colorScheme.surfaceContainerLowest,
@@ -624,7 +724,9 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                     ),
                   ),
                   Text(
-                    _controller.difficulty.title,
+                    widget.customClueTarget != null && widget.resumeData == null
+                        ? '${_controller.difficulty.title} · ${widget.customClueTarget} clues'
+                        : _controller.difficulty.title,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: colorScheme.onSurfaceVariant,
@@ -640,6 +742,16 @@ class _SudokuGamePageState extends State<SudokuGamePage>
           _GameHelpMenuButton(
             onHowToPlay: () => showHowToPlay(context),
             onGuidedDemo: hasGrid && !loading ? _startTutorial : null,
+            onSolutionPreview: hasGrid && !loading
+                ? _showSolutionPreview
+                : null,
+            onSetCheckpoint: hasGrid && !loading && _controller.canPlay
+                ? _setCheckpoint
+                : null,
+            onUndoToCheckpoint:
+                hasGrid && !loading && _controller.canUndoToCheckpoint
+                ? _undoToCheckpoint
+                : null,
           ),
           const ThemeModePickerButton(),
           Row(
@@ -841,6 +953,24 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                                 pulseBoxIndex: _pulseBoxIndex,
                                 waveToken: _waveToken,
                                 errorToken: _errorToken,
+                                notesAt: _controller.notesAt,
+                                errorCellIndexes:
+                                    _controller.conflictCellIndexes,
+                                hintTargetCells: hintsAnimated
+                                    ? _controller.hintTargetCells
+                                    : const <int>{},
+                                hintRelatedCells: hintsAnimated
+                                    ? _controller.hintRelatedCells
+                                    : const <int>{},
+                                hintEliminationCells: hintsAnimated
+                                    ? _controller.hintEliminationCells
+                                    : const <int>{},
+                                hintEliminationDigits: hintsAnimated
+                                    ? _controller.hintEliminationDigits
+                                    : const <int, Set<int>>{},
+                                hintToken: hintsAnimated
+                                    ? _controller.hintToken
+                                    : 0,
                               ),
                             ),
                           ),
@@ -880,9 +1010,58 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                           ),
                         ],
                       ),
-                      const SizedBox(height: 22),
+                      const SizedBox(height: 14),
                       FadeSlideIn(
                         index: 2,
+                        child: _GameToolBar(
+                          canPlay: _controller.canPlay,
+                          canUndo: _controller.canUndo,
+                          canRedo: _controller.canRedo,
+                          notesMode: _controller.notesMode,
+                          autoNotes: _controller.autoNotes,
+                          hintActive:
+                              _controller.activeHint != null &&
+                              _controller.hintCardVisible,
+                          onUndo: _undo,
+                          onRedo: _redo,
+                          onToggleNotes: _toggleNotesMode,
+                          onCoach: _requestSmartHint,
+                        ),
+                      ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child:
+                            _controller.activeHint != null &&
+                                _controller.hintCardVisible
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: _HintCoachCard(
+                                  hint: _controller.activeHint!,
+                                  canApply: _controller.canPlay,
+                                  onApply: () {
+                                    final applied = _controller
+                                        .applySmartHint();
+                                    if (!applied && mounted) {
+                                      final error = _controller.error;
+                                      if (error != null) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(content: Text(error)),
+                                        );
+                                      }
+                                    }
+                                  },
+                                  onDismiss: _controller.dismissHint,
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      const SizedBox(height: 16),
+                      FadeSlideIn(
+                        index: 3,
                         child: NumberPad(
                           maxDigit: _controller.maxDigit,
                           enabled: _controller.canPlay,
@@ -893,6 +1072,7 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                           onErase: _controller.clearCell,
                           onHint: _controller.applyHint,
                           hintButtonKey: _hintButtonKey,
+                          notesMode: _controller.notesMode,
                         ),
                       ),
                     ],
@@ -981,24 +1161,36 @@ class _SudokuGamePageState extends State<SudokuGamePage>
   }
 }
 
-enum _HelpAction { howToPlay, guidedDemo }
+enum _HelpAction {
+  howToPlay,
+  guidedDemo,
+  solutionPreview,
+  setCheckpoint,
+  undoToCheckpoint,
+}
 
-/// Single app-bar icon that folds "How to play" and "Guided demo" into one
-/// menu, keeping the bar compact enough to leave room for the board/
-/// difficulty title next to it.
+/// Single app-bar icon that folds guidance and game helpers into one menu,
+/// keeping the bar compact enough to leave room for the board/difficulty
+/// title next to it.
 class _GameHelpMenuButton extends StatelessWidget {
   const _GameHelpMenuButton({
     required this.onHowToPlay,
     required this.onGuidedDemo,
+    required this.onSolutionPreview,
+    required this.onSetCheckpoint,
+    required this.onUndoToCheckpoint,
   });
 
   final VoidCallback onHowToPlay;
   final VoidCallback? onGuidedDemo;
+  final VoidCallback? onSolutionPreview;
+  final VoidCallback? onSetCheckpoint;
+  final VoidCallback? onUndoToCheckpoint;
 
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<_HelpAction>(
-      tooltip: 'Guide',
+      tooltip: 'Game menu',
       icon: const Icon(Icons.help_outline_rounded),
       onSelected: (action) {
         switch (action) {
@@ -1006,6 +1198,12 @@ class _GameHelpMenuButton extends StatelessWidget {
             onHowToPlay();
           case _HelpAction.guidedDemo:
             onGuidedDemo?.call();
+          case _HelpAction.solutionPreview:
+            onSolutionPreview?.call();
+          case _HelpAction.setCheckpoint:
+            onSetCheckpoint?.call();
+          case _HelpAction.undoToCheckpoint:
+            onUndoToCheckpoint?.call();
         }
       },
       itemBuilder: (context) => [
@@ -1024,6 +1222,33 @@ class _GameHelpMenuButton extends StatelessWidget {
             icon: Icons.school_rounded,
             title: 'Guided demo',
             subtitle: 'Learn by doing, on this board',
+          ),
+        ),
+        PopupMenuItem<_HelpAction>(
+          value: _HelpAction.setCheckpoint,
+          enabled: onSetCheckpoint != null,
+          child: _MenuItemContent(
+            icon: Icons.flag_rounded,
+            title: 'Set checkpoint',
+            subtitle: 'Save this position before a risky move',
+          ),
+        ),
+        PopupMenuItem<_HelpAction>(
+          value: _HelpAction.undoToCheckpoint,
+          enabled: onUndoToCheckpoint != null,
+          child: _MenuItemContent(
+            icon: Icons.settings_backup_restore_rounded,
+            title: 'Undo to checkpoint',
+            subtitle: 'Return to your last checkpoint',
+          ),
+        ),
+        PopupMenuItem<_HelpAction>(
+          value: _HelpAction.solutionPreview,
+          enabled: onSolutionPreview != null,
+          child: _MenuItemContent(
+            icon: Icons.visibility_rounded,
+            title: 'Solution preview',
+            subtitle: 'Inspect the completed grid',
           ),
         ),
       ],
@@ -1215,6 +1440,472 @@ class _CelebrationPill extends StatelessWidget {
                 color: colorScheme.onSecondaryContainer,
                 fontWeight: FontWeight.w700,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GameToolBar extends StatelessWidget {
+  const _GameToolBar({
+    required this.canPlay,
+    required this.canUndo,
+    required this.canRedo,
+    required this.notesMode,
+    required this.autoNotes,
+    required this.hintActive,
+    required this.onUndo,
+    required this.onRedo,
+    required this.onToggleNotes,
+    required this.onCoach,
+  });
+
+  final bool canPlay;
+  final bool canUndo;
+  final bool canRedo;
+  final bool notesMode;
+  final bool autoNotes;
+  final bool hintActive;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
+  final VoidCallback onToggleNotes;
+  final VoidCallback onCoach;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.surfaceContainerLow.withValues(alpha: 0.9),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.55),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Row(
+          children: [
+            Expanded(
+              child: _ToolButton(
+                icon: Icons.undo_rounded,
+                label: 'Undo',
+                enabled: canPlay && canUndo,
+                onTap: onUndo,
+              ),
+            ),
+            Expanded(
+              child: _ToolButton(
+                icon: Icons.redo_rounded,
+                label: 'Redo',
+                enabled: canPlay && canRedo,
+                onTap: onRedo,
+              ),
+            ),
+            Expanded(
+              child: _ToolButton(
+                icon: notesMode
+                    ? Icons.edit_note_rounded
+                    : Icons.edit_note_outlined,
+                label: notesMode
+                    ? 'Notes on'
+                    : autoNotes
+                    ? 'Notes auto'
+                    : 'Notes',
+                enabled: canPlay,
+                active: notesMode,
+                activeColor: colorScheme.tertiaryContainer,
+                activeForeground: colorScheme.onTertiaryContainer,
+                onTap: onToggleNotes,
+              ),
+            ),
+            Expanded(
+              child: _ToolButton(
+                icon: Icons.auto_awesome_rounded,
+                label: hintActive ? 'Hint open' : 'Coach',
+                enabled: canPlay,
+                active: hintActive,
+                activeColor: colorScheme.primaryContainer,
+                activeForeground: colorScheme.onPrimaryContainer,
+                onTap: onCoach,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.active = false,
+    this.activeColor,
+    this.activeForeground,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+  final bool active;
+  final Color? activeColor;
+  final Color? activeForeground;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final foreground = !enabled
+        ? colorScheme.onSurface.withValues(alpha: 0.35)
+        : active
+        ? activeForeground ?? colorScheme.onPrimaryContainer
+        : colorScheme.onSurfaceVariant;
+    return Tooltip(
+      message: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(13),
+          onTap: enabled ? onTap : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            decoration: BoxDecoration(
+              color: active
+                  ? activeColor ?? colorScheme.primaryContainer
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 21, color: foreground),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: foreground,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HintCoachCard extends StatelessWidget {
+  const _HintCoachCard({
+    required this.hint,
+    required this.canApply,
+    required this.onApply,
+    required this.onDismiss,
+  });
+
+  final SudokuHint hint;
+  final bool canApply;
+  final VoidCallback onApply;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final gameColors = context.gameColors;
+    final isSolution = hint.technique == SudokuTechnique.solutionReveal;
+    final targetLabel = hint.isPlacement
+        ? '${hint.target} = ${hint.value}'
+        : hint.isElimination
+        ? 'Remove candidates'
+        : 'Deduction';
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isSolution
+              ? colorScheme.outlineVariant
+              : gameColors.gold.withValues(alpha: 0.65),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withValues(alpha: 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: isSolution
+                    ? colorScheme.surfaceContainerHighest
+                    : gameColors.gold.withValues(alpha: 0.22),
+                child: Icon(
+                  isSolution
+                      ? Icons.visibility_rounded
+                      : Icons.lightbulb_rounded,
+                  size: 18,
+                  color: isSolution
+                      ? colorScheme.onSurfaceVariant
+                      : gameColors.onGold,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hint.title,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      targetLabel,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isSolution)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Uses solution',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            hint.explanation,
+            style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
+          ),
+          if (hint.steps.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (var i = 0; i < hint.steps.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 18,
+                      height: 18,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: colorScheme.secondaryContainer,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '${i + 1}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        hint.steps[i],
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          if (hint.eliminations.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final e in hint.eliminations.take(10))
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.errorContainer.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${e.cell}: −${e.digits.join(', ')}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onErrorContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
+              const SizedBox(width: 6),
+              FilledButton.icon(
+                onPressed: canApply ? onApply : null,
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: Text(
+                  hint.isPlacement
+                      ? 'Place ${hint.value}'
+                      : hint.isElimination
+                      ? 'Apply elimination'
+                      : 'Apply',
+                ),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SolutionPreviewDialog extends StatelessWidget {
+  const _SolutionPreviewDialog({
+    required this.dimension,
+    required this.boxRows,
+    required this.boxCols,
+    required this.solution,
+    required this.canFill,
+    required this.onFill,
+  });
+
+  final int dimension;
+  final int boxRows;
+  final int boxCols;
+  final List<List<int>> solution;
+  final bool canFill;
+  final VoidCallback onFill;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final side = (MediaQuery.sizeOf(context).width - 96).clamp(200.0, 340.0);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(20),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.visibility_rounded, color: colorScheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Solution preview',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Read-only view of the completed grid. Filling the board counts '
+              'the empty cells as hints and ends this puzzle as solved.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Center(
+              child: SizedBox(
+                width: side,
+                height: side,
+                child: SudokuGrid(
+                  dimension: dimension,
+                  boxRows: boxRows,
+                  boxCols: boxCols,
+                  valueAt: (r, c) => solution[r][c],
+                  selectedRow: null,
+                  selectedCol: null,
+                  highlightDigit: null,
+                  isGiven: (_, _) => true,
+                  onCellTap: (_, _) {},
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Close'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: canFill ? onFill : null,
+                  icon: const Icon(Icons.done_all_rounded, size: 18),
+                  label: const Text('Fill board'),
+                ),
+              ],
             ),
           ],
         ),

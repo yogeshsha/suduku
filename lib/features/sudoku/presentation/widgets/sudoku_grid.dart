@@ -15,7 +15,11 @@ import '../../../../theme/sudoku_game_colors.dart';
 /// - [pulseDigit] bounces every cell holding that digit (digit completed);
 /// - [pulseBoxIndex] ripples a wave across one box (box completed);
 /// - [waveToken] waves the whole board (puzzle solved);
-/// - [errorToken] flashes and shakes the selected cell (invalid move).
+/// - [errorToken] flashes and shakes the selected cell (invalid move);
+/// - [hintToken] pulses cells highlighted by a hint;
+/// - [errorCellIndexes] persistently tints cells involved in the last
+///   invalid move until the player moves on;
+/// - [notesAt] renders pencil marks as a compact candidate grid.
 class SudokuGrid extends StatelessWidget {
   const SudokuGrid({
     super.key,
@@ -33,6 +37,13 @@ class SudokuGrid extends StatelessWidget {
     this.pulseBoxIndex,
     this.waveToken = 0,
     this.errorToken = 0,
+    this.notesAt,
+    this.errorCellIndexes = const <int>{},
+    this.hintTargetCells = const <int>{},
+    this.hintRelatedCells = const <int>{},
+    this.hintEliminationCells = const <int>{},
+    this.hintEliminationDigits = const <int, Set<int>>{},
+    this.hintToken = 0,
   });
 
   final int dimension;
@@ -49,6 +60,13 @@ class SudokuGrid extends StatelessWidget {
   final int? pulseBoxIndex;
   final int waveToken;
   final int errorToken;
+  final Set<int> Function(int row, int col)? notesAt;
+  final Set<int> errorCellIndexes;
+  final Set<int> hintTargetCells;
+  final Set<int> hintRelatedCells;
+  final Set<int> hintEliminationCells;
+  final Map<int, Set<int>> hintEliminationDigits;
+  final int hintToken;
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +103,11 @@ class SudokuGrid extends StatelessWidget {
     }
 
     final boxesPerRow = dimension ~/ boxCols;
-    final entranceStepMs = dimension <= 9 ? 26 : dimension <= 12 ? 17 : 11;
+    final entranceStepMs = dimension <= 9
+        ? 26
+        : dimension <= 12
+        ? 17
+        : 11;
     final style = digitStyle();
 
     return TweenAnimationBuilder<double>(
@@ -161,9 +183,28 @@ class SudokuGrid extends StatelessWidget {
                         ? gameColors.boxTintA
                         : gameColors.boxTintB;
 
+                    final isHintTarget = hintTargetCells.contains(index);
+                    final isHintRelated = hintRelatedCells.contains(index);
+                    final isHintElim = hintEliminationCells.contains(index);
+
                     Color bg;
                     if (selected) {
                       bg = colorScheme.primaryContainer;
+                    } else if (isHintTarget) {
+                      bg = Color.alphaBlend(
+                        gameColors.gold.withValues(alpha: 0.38),
+                        boxTint,
+                      );
+                    } else if (isHintElim) {
+                      bg = Color.alphaBlend(
+                        colorScheme.errorContainer.withValues(alpha: 0.7),
+                        boxTint,
+                      );
+                    } else if (isHintRelated) {
+                      bg = Color.alphaBlend(
+                        colorScheme.tertiaryContainer.withValues(alpha: 0.55),
+                        boxTint,
+                      );
                     } else if (sameDigit) {
                       bg = colorScheme.secondaryContainer.withValues(
                         alpha: 0.85,
@@ -184,6 +225,14 @@ class SudokuGrid extends StatelessWidget {
                         : sameDigit
                         ? colorScheme.onSecondaryContainer
                         : (given ? colorScheme.onSurface : colorScheme.primary);
+
+                    final hintMode = isHintTarget
+                        ? _CellHintMode.target
+                        : isHintElim
+                        ? _CellHintMode.eliminate
+                        : isHintRelated
+                        ? _CellHintMode.related
+                        : _CellHintMode.none;
 
                     return _SudokuCell(
                       row: row,
@@ -206,6 +255,13 @@ class SudokuGrid extends StatelessWidget {
                       pulseBoxIndex: pulseBoxIndex,
                       waveToken: waveToken,
                       errorToken: errorToken,
+                      dimension: dimension,
+                      notes: notesAt?.call(row, col) ?? const <int>{},
+                      eliminatedDigits:
+                          hintEliminationDigits[index] ?? const <int>{},
+                      errorHighlight: errorCellIndexes.contains(index),
+                      hintMode: hintMode,
+                      hintToken: hintToken,
                     );
                   },
                 ),
@@ -234,6 +290,8 @@ class SudokuGrid extends StatelessWidget {
   }
 }
 
+enum _CellHintMode { none, target, related, eliminate }
+
 class _SudokuCell extends StatefulWidget {
   const _SudokuCell({
     required this.row,
@@ -252,6 +310,12 @@ class _SudokuCell extends StatefulWidget {
     required this.pulseBoxIndex,
     required this.waveToken,
     required this.errorToken,
+    required this.dimension,
+    required this.notes,
+    required this.eliminatedDigits,
+    required this.errorHighlight,
+    required this.hintMode,
+    required this.hintToken,
   });
 
   final int row;
@@ -270,15 +334,23 @@ class _SudokuCell extends StatefulWidget {
   final int? pulseBoxIndex;
   final int waveToken;
   final int errorToken;
+  final int dimension;
+  final Set<int> notes;
+  final Set<int> eliminatedDigits;
+  final bool errorHighlight;
+  final _CellHintMode hintMode;
+  final int hintToken;
 
   @override
   State<_SudokuCell> createState() => _SudokuCellState();
 }
 
-class _SudokuCellState extends State<_SudokuCell> with TickerProviderStateMixin {
+class _SudokuCellState extends State<_SudokuCell>
+    with TickerProviderStateMixin {
   static const int _fxNone = 0;
   static const int _fxPulse = 1;
   static const int _fxError = 2;
+  static const int _fxHint = 3;
 
   // Drives value lifecycle: 0 = hidden, 1 = settled. Used for the entrance
   // cascade, the placement pop-in, and the erase shrink-out.
@@ -349,10 +421,7 @@ class _SudokuCellState extends State<_SudokuCell> with TickerProviderStateMixin 
     }
     if (widget.pulseBoxIndex != oldWidget.pulseBoxIndex &&
         widget.pulseBoxIndex == widget.boxIndex) {
-      _startFx(
-        _fxPulse,
-        delay: Duration(milliseconds: widget.indexInBox * 45),
-      );
+      _startFx(_fxPulse, delay: Duration(milliseconds: widget.indexInBox * 45));
     }
     if (widget.waveToken != oldWidget.waveToken && widget.value != 0) {
       _startFx(
@@ -362,6 +431,13 @@ class _SudokuCellState extends State<_SudokuCell> with TickerProviderStateMixin 
     }
     if (widget.errorToken != oldWidget.errorToken && widget.selected) {
       _startFx(_fxError);
+    }
+    if (widget.hintToken != oldWidget.hintToken &&
+        widget.hintMode != _CellHintMode.none) {
+      _startFx(
+        _fxHint,
+        delay: Duration(milliseconds: (widget.row + widget.col) * 16),
+      );
     }
   }
 
@@ -406,10 +482,21 @@ class _SudokuCellState extends State<_SudokuCell> with TickerProviderStateMixin 
         final digitScale = 0.45 + 0.55 * Curves.easeOutBack.transform(v);
         final digitOpacity = Curves.easeOut.transform(v);
 
+        var baseBg = widget.bg;
+        var baseTextColor = widget.textColor;
+        if (widget.errorHighlight) {
+          baseBg = Color.lerp(baseBg, colorScheme.errorContainer, 0.72)!;
+          baseTextColor = Color.lerp(
+            baseTextColor,
+            colorScheme.onErrorContainer,
+            0.9,
+          )!;
+        }
+
         var pulseScale = 1.0;
         var shakeDx = 0.0;
-        var bg = widget.bg;
-        var textColor = widget.textColor;
+        var bg = baseBg;
+        var textColor = baseTextColor;
         if (_fx.value > 0) {
           final envelope = math.sin(math.pi * _fx.value);
           if (_fxKind == _fxPulse) {
@@ -417,16 +504,45 @@ class _SudokuCellState extends State<_SudokuCell> with TickerProviderStateMixin 
           } else if (_fxKind == _fxError) {
             shakeDx = math.sin(_fx.value * math.pi * 5) * 3.5 * (1 - _fx.value);
             bg = Color.lerp(
-              widget.bg,
+              baseBg,
               colorScheme.errorContainer,
               envelope * 0.92,
             )!;
             textColor = Color.lerp(
-              widget.textColor,
+              baseTextColor,
               colorScheme.onErrorContainer,
               envelope,
             )!;
+          } else if (_fxKind == _fxHint) {
+            pulseScale = 1 + 0.1 * envelope;
           }
+        }
+
+        final Widget content;
+        if (displayValue != 0) {
+          content = Opacity(
+            opacity: digitOpacity,
+            // Built inside the builder so the error-flash textColor
+            // follows the animation instead of being captured once.
+            child: Transform.scale(
+              scale: digitScale * pulseScale,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$displayValue',
+                  maxLines: 1,
+                  style: widget.style?.copyWith(color: textColor),
+                ),
+              ),
+            ),
+          );
+        } else if (widget.notes.isNotEmpty) {
+          content = Transform.scale(
+            scale: pulseScale,
+            child: _buildNotes(colorScheme, textColor),
+          );
+        } else {
+          content = const SizedBox.shrink();
         }
 
         return Material(
@@ -438,31 +554,93 @@ class _SudokuCellState extends State<_SudokuCell> with TickerProviderStateMixin 
               padding: const EdgeInsets.symmetric(horizontal: 1),
               child: Transform.translate(
                 offset: Offset(shakeDx, 0),
-                child: Transform.scale(
-                  scale: digitScale * pulseScale,
-                  child: Opacity(
-                    opacity: digitOpacity,
-                    // Built inside the builder so the error-flash textColor
-                    // follows the animation instead of being captured once.
-                    child: displayValue == 0
-                        ? const SizedBox.shrink()
-                        : FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '$displayValue',
-                              maxLines: 1,
-                              style: widget.style?.copyWith(
-                                color: textColor,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
+                child: content,
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildNotes(ColorScheme colorScheme, Color textColor) {
+    final dim = widget.dimension;
+    final cols = dim <= 4
+        ? 2
+        : dim <= 9
+        ? 3
+        : 4;
+    final rows = (dim / cols).ceil();
+    final fontSize = dim <= 4
+        ? 12.0
+        : dim <= 6
+        ? 9.0
+        : dim <= 9
+        ? 8.5
+        : 7.0;
+    final baseColor = widget.selected
+        ? colorScheme.onPrimaryContainer
+        : textColor.withValues(alpha: 0.82);
+    return SizedBox.expand(
+      child: Padding(
+        padding: const EdgeInsets.all(1.5),
+        child: Column(
+          children: [
+            for (var r = 0; r < rows; r++)
+              Expanded(
+                child: Row(
+                  children: [
+                    for (var c = 0; c < cols; c++)
+                      Expanded(
+                        child: _noteCell(
+                          r,
+                          c,
+                          cols,
+                          dim,
+                          fontSize,
+                          colorScheme,
+                          baseColor,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _noteCell(
+    int row,
+    int col,
+    int cols,
+    int dim,
+    double fontSize,
+    ColorScheme colorScheme,
+    Color baseColor,
+  ) {
+    final digit = row * cols + col + 1;
+    if (digit > dim || !widget.notes.contains(digit)) {
+      return const SizedBox.shrink();
+    }
+    final eliminated = widget.eliminatedDigits.contains(digit);
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          '$digit',
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+            height: 1,
+            color: eliminated ? colorScheme.error : baseColor,
+            decoration: eliminated ? TextDecoration.lineThrough : null,
+            decorationColor: colorScheme.error,
+            decorationThickness: 2,
+          ),
+        ),
+      ),
     );
   }
 }

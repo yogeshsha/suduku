@@ -155,7 +155,13 @@ class SudokuTwelveBundle {
   };
 
   /// Unique-solution puzzle; slower than 6×6 but fast vs fludoku 16×16.
-  static SudokuTwelveBundle generate(GameDifficulty difficulty) {
+  ///
+  /// [clueTarget] overrides the difficulty preset for custom difficulty;
+  /// values are clamped to a solvable range.
+  static SudokuTwelveBundle generate(
+    GameDifficulty difficulty, {
+    int? clueTarget,
+  }) {
     final rnd = Random();
     List<List<int>>? solution;
     for (var attempt = 0; attempt < 100; attempt++) {
@@ -174,7 +180,7 @@ class SudokuTwelveBundle {
       }
     }
     cells.shuffle(rnd);
-    final target = _targetClues(difficulty);
+    final target = clueTarget?.clamp(48, 132) ?? _targetClues(difficulty);
     for (final (r, c) in cells) {
       if (_countClues(puzzle) <= target) break;
       final keep = puzzle[r][c];
