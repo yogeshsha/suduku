@@ -77,11 +77,11 @@ void main() {
     }
     // Switching difficulty animates a gradient + glow shadow between states;
     // this must not trip BoxShadow's non-negative blur assertion.
-    await tester.tap(find.text('Sprout'));
+    await tester.tap(find.textContaining('Sprout'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('Explorer'));
+    await tester.tap(find.textContaining('Explorer'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- flutter_3d_controller renders its model-viewer page from a loopback
+         HTTP server (http://127.0.0.1:<port>/). Android blocks cleartext HTTP
+         by default on targetSdk 28+, which shows "Web page not available" in
+         the WebView on release builds. Permit cleartext only for loopback;
+         every other destination keeps the secure HTTPS-only default. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
