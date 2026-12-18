@@ -1,5 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../../../../design_system/tokens.dart';
+import '../../../../design_system/widgets/cubby_3d_character.dart';
+import '../../../../design_system/widgets/floating_3d_card.dart';
+import '../../../../design_system/widgets/glass_card.dart';
+import '../../../../design_system/widgets/premium_empty_state.dart';
+import '../../../../design_system/widgets/premium_loading.dart';
+import '../../../../design_system/widgets/premium_scaffold.dart';
 import '../../../../theme/theme_mode_picker_button.dart';
 import '../../data/win_history_repository.dart';
 import '../../domain/sudoku_stats.dart';
@@ -7,8 +14,6 @@ import '../../domain/sudoku_win_record.dart';
 import '../navigation/page_transitions.dart';
 import '../widgets/fade_slide_in.dart';
 import '../widgets/how_to_play.dart';
-import '../widgets/mascot.dart';
-import '../widgets/pressable_scale.dart';
 
 /// Advanced statistics derived from the local game history.
 class SudokuStatsPage extends StatefulWidget {
@@ -57,191 +62,154 @@ class _SudokuStatsPageState extends State<SudokuStatsPage> {
     final colorScheme = theme.colorScheme;
     final summary = _summary;
 
-    return Scaffold(
-      backgroundColor: colorScheme.surfaceContainerLowest,
-      appBar: AppBar(
-        title: Text(
-          'Statistics',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'How to play',
-            onPressed: () => showHowToPlay(context),
-            icon: const Icon(Icons.help_outline_rounded),
-          ),
-          const ThemeModePickerButton(),
-        ],
-      ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _load,
-          child: _loading || summary == null
-              ? ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: const [
-                    SizedBox(height: 140),
-                    Center(child: CircularProgressIndicator()),
-                  ],
-                )
-              : summary.isEmpty
-              ? _EmptyStats(
-                  onRefresh: _load,
-                  colorScheme: colorScheme,
-                  theme: theme,
-                )
-              : ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
-                  children: [
-                    FadeSlideIn(
-                      index: 0,
-                      child: _OverviewCard(
-                        summary: summary,
-                        colorScheme: colorScheme,
-                        theme: theme,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    FadeSlideIn(
-                      index: 1,
-                      child: GridView.count(
-                        crossAxisCount: 2,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        mainAxisSpacing: 10,
-                        crossAxisSpacing: 10,
-                        childAspectRatio: 1.65,
-                        children: [
-                          _MetricCard(
-                            icon: Icons.emoji_events_rounded,
-                            label: 'Wins',
-                            value: '${summary.wins}',
-                            colorScheme: colorScheme,
-                            theme: theme,
-                          ),
-                          _MetricCard(
-                            icon: Icons.highlight_off_rounded,
-                            label: 'Losses',
-                            value: '${summary.losses}',
-                            colorScheme: colorScheme,
-                            theme: theme,
-                          ),
-                          _MetricCard(
-                            icon: Icons.timer_rounded,
-                            label: 'Best win time',
-                            value: summary.bestWinTime == null
-                                ? '—'
-                                : _formatDuration(summary.bestWinTime!),
-                            colorScheme: colorScheme,
-                            theme: theme,
-                          ),
-                          _MetricCard(
-                            icon: Icons.av_timer_rounded,
-                            label: 'Average win',
-                            value: summary.averageWinTime == null
-                                ? '—'
-                                : _formatDuration(summary.averageWinTime!),
-                            colorScheme: colorScheme,
-                            theme: theme,
-                          ),
-                          _MetricCard(
-                            icon: Icons.hourglass_bottom_rounded,
-                            label: 'Total play time',
-                            value: _formatTotalTime(summary.totalPlayTime),
-                            colorScheme: colorScheme,
-                            theme: theme,
-                          ),
-                          _MetricCard(
-                            icon: Icons.lightbulb_outline_rounded,
-                            label: 'Hints per game',
-                            value: summary.averageHintsPerGame.toStringAsFixed(
-                              1,
-                            ),
-                            colorScheme: colorScheme,
-                            theme: theme,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                    FadeSlideIn(
-                      index: 2,
-                      child: _GroupSection(
-                        title: 'By difficulty',
-                        groups: summary.byDifficulty,
-                        colorScheme: colorScheme,
-                        theme: theme,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    FadeSlideIn(
-                      index: 3,
-                      child: _GroupSection(
-                        title: 'By board size',
-                        groups: summary.byDimension,
-                        colorScheme: colorScheme,
-                        theme: theme,
-                      ),
-                    ),
-                  ],
-                ),
-        ),
-      ),
+    final columns = AppBreakpoints.gridColumns(
+      context,
+      compactColumns: 2,
+      wideColumns: 4,
     );
-  }
-}
-
-class _EmptyStats extends StatelessWidget {
-  const _EmptyStats({
-    required this.onRefresh,
-    required this.colorScheme,
-    required this.theme,
-  });
-
-  final Future<void> Function() onRefresh;
-  final ColorScheme colorScheme;
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(32),
-      children: [
-        SizedBox(height: MediaQuery.sizeOf(context).height * 0.14),
-        const Center(child: Mascot(mood: MascotMood.oops, size: 72)),
-        const SizedBox(height: 18),
-        Text(
-          'No statistics yet',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+    return PremiumScaffold(
+      title: 'Statistics',
+      actions: [
+        IconButton(
+          tooltip: 'How to play',
+          onPressed: () => showHowToPlay(context),
+          icon: const Icon(Icons.help_outline_rounded),
         ),
-        const SizedBox(height: 10),
-        Text(
-          'Finish a puzzle and your win rate, best times, streaks and '
-          'per-difficulty breakdown will appear here.',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-            height: 1.45,
-          ),
-        ),
-        const SizedBox(height: 20),
-        Center(
-          child: PressableScale(
-            child: OutlinedButton.icon(
-              onPressed: onRefresh,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Refresh'),
-            ),
-          ),
-        ),
+        const ThemeModePickerButton(),
       ],
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: _loading || summary == null
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [
+                  SizedBox(height: 80),
+                  PremiumLoadingView(label: 'Crunching your stats…'),
+                ],
+              )
+            : summary.isEmpty
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  AppSpacing.lg,
+                  AppSpacing.xl,
+                  AppSpacing.xxxl,
+                ),
+                children: [
+                  PremiumEmptyState(
+                    title: 'No statistics yet',
+                    message:
+                        'Finish a puzzle and your win rate, best times, '
+                        'streaks and per-difficulty breakdown will appear '
+                        'here.',
+                    mood: Cubby3DMood.oops,
+                    actionLabel: 'Refresh',
+                    onAction: _load,
+                  ),
+                ],
+              )
+            : ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  AppSpacing.sm,
+                  AppSpacing.xl,
+                  AppSpacing.xxxl,
+                ),
+                children: [
+                  FadeSlideIn(
+                    index: 0,
+                    child: _OverviewCard(
+                      summary: summary,
+                      colorScheme: colorScheme,
+                      theme: theme,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  FadeSlideIn(
+                    index: 1,
+                    child: GridView.count(
+                      padding: EdgeInsets.zero,
+                      crossAxisCount: columns,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: AppSpacing.sm,
+                      crossAxisSpacing: AppSpacing.sm,
+                      childAspectRatio: columns >= 4 ? 1.55 : 1.65,
+                      children: [
+                        _MetricCard(
+                          icon: Icons.emoji_events_rounded,
+                          label: 'Wins',
+                          value: '${summary.wins}',
+                          colorScheme: colorScheme,
+                          theme: theme,
+                        ),
+                        _MetricCard(
+                          icon: Icons.highlight_off_rounded,
+                          label: 'Losses',
+                          value: '${summary.losses}',
+                          colorScheme: colorScheme,
+                          theme: theme,
+                        ),
+                        _MetricCard(
+                          icon: Icons.timer_rounded,
+                          label: 'Best win time',
+                          value: summary.bestWinTime == null
+                              ? '—'
+                              : _formatDuration(summary.bestWinTime!),
+                          colorScheme: colorScheme,
+                          theme: theme,
+                        ),
+                        _MetricCard(
+                          icon: Icons.av_timer_rounded,
+                          label: 'Average win',
+                          value: summary.averageWinTime == null
+                              ? '—'
+                              : _formatDuration(summary.averageWinTime!),
+                          colorScheme: colorScheme,
+                          theme: theme,
+                        ),
+                        _MetricCard(
+                          icon: Icons.hourglass_bottom_rounded,
+                          label: 'Total play time',
+                          value: _formatTotalTime(summary.totalPlayTime),
+                          colorScheme: colorScheme,
+                          theme: theme,
+                        ),
+                        _MetricCard(
+                          icon: Icons.lightbulb_outline_rounded,
+                          label: 'Hints per game',
+                          value: summary.averageHintsPerGame.toStringAsFixed(1),
+                          colorScheme: colorScheme,
+                          theme: theme,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  FadeSlideIn(
+                    index: 2,
+                    child: _GroupSection(
+                      title: 'By difficulty',
+                      groups: summary.byDifficulty,
+                      colorScheme: colorScheme,
+                      theme: theme,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  FadeSlideIn(
+                    index: 3,
+                    child: _GroupSection(
+                      title: 'By board size',
+                      groups: summary.byDimension,
+                      colorScheme: colorScheme,
+                      theme: theme,
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }
@@ -260,18 +228,14 @@ class _OverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final percent = summary.winRatePercent.clamp(0, 100);
-    return Container(
+    return Floating3DCard(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            colorScheme.primaryContainer,
-            colorScheme.secondaryContainer,
-          ],
-        ),
+      borderRadius: 24,
+      glowColor: colorScheme.primary,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [colorScheme.primaryContainer, colorScheme.secondaryContainer],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -425,15 +389,9 @@ class _MetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return GlassCard(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.65),
-        ),
-      ),
+      borderRadius: 18,
       child: Row(
         children: [
           CircleAvatar(
@@ -509,15 +467,9 @@ class _GroupSection extends StatelessWidget {
         for (final g in groups)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Container(
+            child: GlassCard(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              decoration: BoxDecoration(
-                color: colorScheme.surface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.65),
-                ),
-              ),
+              borderRadius: 18,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

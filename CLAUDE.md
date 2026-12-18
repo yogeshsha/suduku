@@ -45,7 +45,15 @@ Generation calls are guarded by a `_genToken` counter incremented on every `star
 
 ### Theming
 
-`ThemeSettings` (`lib/theme/theme_settings.dart`) persists the user's theme mode choice and is provided app-wide via `InheritedThemeSettings` in `app.dart`'s `MaterialApp.builder`, not via a state management package.
+`ThemeSettings` (`lib/theme/theme_settings.dart`) persists the user's theme mode choice and is provided app-wide via `InheritedThemeSettings` in `app.dart`'s `MaterialApp.builder`. The same controllers are also exposed through Riverpod providers in `lib/app_providers.dart`.
+
+### Premium UI / 3D layer
+
+- `lib/design_system/` holds reusable tokens (`tokens.dart`) and premium widgets: `AuroraBackground` (runtime shader `shaders/aurora.frag` + painted fallback/floating shapes, throttled ~15 fps and split from pointer-parallax layer), `GlassCard` (no backdrop blur by default for mobile performance), `Floating3DCard`, `PremiumButton`, `PremiumScaffold`, `Cubby3DCharacter`, `Cubby3DModel` (inline painted touch-tilt tile; `Cubby3DViewerPage` opens `flutter_3d_controller` full-screen on demand with `assets/models/cubby_tile.glb`), `RiveCubby` (loads `assets/animations/*.riv` through `RiveWidgetBuilder` with fallback), `CubbyLoader`, `PremiumLoadingView`, `PremiumEmptyState`.
+- `MotionConfig.isTest` (detected via `FLUTTER_TEST`) disables infinite animations and native Rive/3D viewers in widget tests.
+- State management: `flutter_riverpod` (`ProviderScope` in `main.dart`, providers in `lib/app_providers.dart`). Routing: `go_router` configured in `lib/router/app_router.dart` (`/onboarding`, `/`, `/play`, `/history`, `/stats`, `/settings`, `/premium`, `/profile`). Existing `ChangeNotifier` + `Inherited*` patterns are kept for gameplay and backward compatibility.
+- New features: `lib/features/onboarding/` (first-run/replay character onboarding), `lib/features/profile/` (profile dashboard, 3D/Rive showcase, achievements, name persistence).
+- Tests: `test/premium_ui_test.dart` + `test/support/premium_harness.dart` cover responsive phone/tablet/dark layouts and GoRouter onboarding → home → profile flow.
 
 ### Presentation widgets
 

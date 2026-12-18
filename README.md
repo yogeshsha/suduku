@@ -57,6 +57,49 @@ flutter run
 
 For Flutter setup and docs, see [https://docs.flutter.dev/](https://docs.flutter.dev/).
 
+## Premium UI, 3D & navigation
+
+The app shell follows the premium UI/3D design brief while keeping the
+existing puzzle engines, storage keys and gameplay logic intact:
+
+- **State management** — `flutter_riverpod` (`ProviderScope` in
+  `lib/main.dart`). `lib/app_providers.dart` exposes the existing
+  `ThemeSettings`, `GameplaySettings` and `EntitlementController` plus
+  `OnboardingController`, `ProfileController`, `historyRecordsProvider` and
+  `sudokuStatsProvider`. Legacy `Inherited*` wrappers remain for existing
+  screens and tests.
+- **Navigation** — `go_router` with routes in `lib/router/app_router.dart`:
+  `/onboarding`, `/` (home dashboard), `/play`, `/history`, `/stats`,
+  `/settings`, `/premium` and `/profile`. First launch opens onboarding;
+  completion is persisted in `OnboardingRepository` and managed by Riverpod.
+- **Design tokens & reusable widgets** — `lib/design_system/tokens.dart`
+  (spacing, radii, motion, shadows, responsive breakpoints, motion/test
+  guards) and `lib/design_system/widgets/`:
+  `AuroraBackground`, `GlassCard`, `Floating3DCard`, `PremiumButton`,
+  `PremiumScaffold`, `Cubby3DCharacter`, `Cubby3DModel`, `RiveCubby`,
+  `CubbyLoader`, `PremiumLoadingView` and `PremiumEmptyState`.
+- **3D backgrounds & shaders** — `shaders/aurora.frag` renders the animated
+  aurora/glow scene through `FragmentProgram`; a custom-painted gradient,
+  glow orbs and floating shapes act as fallback and add interactive parallax.
+- **Rive** — `RiveCubby` loads `assets/animations/cubby_rocket.riv`
+  (onboarding/loading) and `cubby_rating.riv` (profile) through
+  `RiveWidgetBuilder`. See `assets/animations/README.md` for attribution.
+- **3D models** — the profile card shows a lightweight touch-tiltable painted
+  tile; tapping **3D viewer** opens a dedicated full-screen page that uses
+  `flutter_3d_controller` on Android/iOS to display
+  `assets/models/cubby_tile.glb` (drag to orbit). Keeping the WebView viewer
+  off the scrolling profile list avoids platform-view jank. Regenerate the
+  lightweight model with `dart run tool/generate_cubby_model.dart`; a painted
+  isometric fallback is used in tests/unsupported hosts.
+- **Screens** — character-led onboarding, glass/3D home dashboard with quick
+  stats, profile (stats, achievements, interactive Rive + 3D showcase, name
+  editing, onboarding replay), restyled statistics/history/settings/premium
+  screens, and loading/empty states throughout.
+
+`MotionConfig` disables repeating animations and native Rive/3D viewers under
+`flutter test` so widget tests remain deterministic; responsive widget tests in
+`test/premium_ui_test.dart` exercise phone, tablet and dark-mode layouts.
+
 ## Jev AI integration
 
 The game optionally talks to [Jev](https://docs.typesafe.ai/concepts/system-one) (TypeSafe's "System One" model) directly from the Flutter app over HTTPS — there is no backend, no Firebase Function, and no database change. Jev is used for a few small, non-deterministic gameplay decisions; **it is never allowed to invent Sudoku numbers or touch the board** — the existing puzzle generator/solver remains the only source of truth for Sudoku itself. If Jev is unreachable, unconfigured, or returns something unexpected, the game plays exactly as it did before this integration.

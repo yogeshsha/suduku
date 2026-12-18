@@ -1,5 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../../../design_system/tokens.dart';
+import '../../../../design_system/widgets/cubby_3d_character.dart';
+import '../../../../design_system/widgets/glass_card.dart';
+import '../../../../design_system/widgets/premium_empty_state.dart';
+import '../../../../design_system/widgets/premium_loading.dart';
+import '../../../../design_system/widgets/premium_scaffold.dart';
 import '../../../../theme/theme_mode_picker_button.dart';
 import '../../data/win_history_repository.dart';
 import '../../domain/game_difficulty.dart';
@@ -7,7 +13,6 @@ import '../../domain/sudoku_win_record.dart';
 import '../navigation/page_transitions.dart';
 import '../widgets/fade_slide_in.dart';
 import '../widgets/how_to_play.dart';
-import '../widgets/mascot.dart';
 
 enum HistoryListFilter { all, win, lost }
 
@@ -134,91 +139,47 @@ class _SudokuHistoryPageState extends State<SudokuHistoryPage> {
   }
 
   Widget _buildEmptyAll() {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(32),
-      children: [
-        SizedBox(height: MediaQuery.sizeOf(context).height * 0.14),
-        TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 700),
-          curve: Curves.easeOutCubic,
-          builder: (context, t, child) {
-            return Opacity(
-              opacity: t,
-              child: Transform.translate(
-                offset: Offset(0, 16 * (1 - t)),
-                child: child,
-              ),
-            );
-          },
-          child: Column(
-            children: [
-              const Mascot(mood: MascotMood.oops, size: 72),
-              const SizedBox(height: 20),
-              Text(
-                'No trophies yet!',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Win your first puzzle and Cubby will start the shelf for '
-                'you — every game you finish is saved right here.',
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  height: 1.45,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.lg,
+        AppSpacing.xl,
+        AppSpacing.xxxl,
+      ),
+      children: const [
+        PremiumEmptyState(
+          title: 'No trophies yet!',
+          message:
+              'Win your first puzzle and Cubby will start the shelf for you '
+              '— every game you finish is saved right here.',
+          mood: Cubby3DMood.oops,
         ),
       ],
     );
   }
 
   Widget _buildEmptyFilter(HistoryListFilter f) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final title = f == HistoryListFilter.win ? 'No wins yet' : 'No losses yet';
     final body = f == HistoryListFilter.win
         ? 'Play and finish a puzzle to see wins here. Try another filter.'
         : 'Games that end after too many mistakes appear here. Try another filter.';
-
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.lg,
+        AppSpacing.xl,
+        AppSpacing.xxxl,
+      ),
       children: [
-        SizedBox(height: MediaQuery.sizeOf(context).height * 0.12),
-        Icon(
-          f == HistoryListFilter.win
+        PremiumEmptyState(
+          title: title,
+          message: body,
+          mood: Cubby3DMood.thinking,
+          icon: f == HistoryListFilter.win
               ? Icons.emoji_events_outlined
               : Icons.sentiment_dissatisfied_outlined,
-          size: 56,
-          color: colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
-        ),
-        const SizedBox(height: 18),
-        Text(
-          title,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 10),
-        Text(
-          body,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-            height: 1.45,
-          ),
-          textAlign: TextAlign.center,
         ),
       ],
     );
@@ -230,35 +191,32 @@ class _SudokuHistoryPageState extends State<SudokuHistoryPage> {
     final colorScheme = theme.colorScheme;
     final visible = _visibleRecords;
 
-    return Scaffold(
-      backgroundColor: colorScheme.surfaceContainerLowest,
-      appBar: AppBar(
-        title: Text(
-          'Trophy Room',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+    return PremiumScaffold(
+      title: 'Trophy Room',
+      actions: [
+        IconButton(
+          tooltip: 'How to play',
+          onPressed: () => showHowToPlay(context),
+          icon: const Icon(Icons.help_outline_rounded),
         ),
-        actions: [
+        const ThemeModePickerButton(),
+        if (_records.isNotEmpty)
           IconButton(
-            tooltip: 'How to play',
-            onPressed: () => showHowToPlay(context),
-            icon: const Icon(Icons.help_outline_rounded),
+            tooltip: 'Clear all',
+            onPressed: _confirmClear,
+            icon: const Icon(Icons.delete_outline_rounded),
           ),
-          const ThemeModePickerButton(),
-          if (_records.isNotEmpty)
-            IconButton(
-              tooltip: 'Clear all',
-              onPressed: _confirmClear,
-              icon: const Icon(Icons.delete_outline_rounded),
-            ),
-        ],
-      ),
+      ],
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.xl,
+              AppSpacing.md,
+              AppSpacing.xl,
+              AppSpacing.sm,
+            ),
             child: SegmentedButton<HistoryListFilter>(
               segments: const [
                 ButtonSegment(
@@ -292,8 +250,8 @@ class _SudokuHistoryPageState extends State<SudokuHistoryPage> {
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       children: const [
-                        SizedBox(height: 120),
-                        Center(child: CircularProgressIndicator()),
+                        SizedBox(height: 80),
+                        PremiumLoadingView(label: 'Opening the trophy room…'),
                       ],
                     )
                   : _records.isEmpty
@@ -302,10 +260,15 @@ class _SudokuHistoryPageState extends State<SudokuHistoryPage> {
                   ? _buildEmptyFilter(_filter)
                   : ListView.separated(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.xl,
+                        AppSpacing.sm,
+                        AppSpacing.xl,
+                        AppSpacing.xxxl,
+                      ),
                       itemCount: visible.length,
                       separatorBuilder: (context, index) =>
-                          const SizedBox(height: 14),
+                          const SizedBox(height: AppSpacing.md),
                       itemBuilder: (context, index) {
                         final r = visible[index];
                         return FadeSlideIn(
@@ -367,18 +330,9 @@ class _HistoryCard extends StatelessWidget {
     final tier = _tierStyle(record.difficulty, colorScheme);
     final stripeColor = record.isLost ? colorScheme.error : tier.stripe;
 
-    return Material(
-      color: colorScheme.surface,
-      elevation: 0,
-      shadowColor: Colors.transparent,
-      surfaceTintColor: colorScheme.surfaceTint.withValues(alpha: 0.35),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.65),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return GlassCard(
+      padding: EdgeInsets.zero,
+      borderRadius: 20,
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,

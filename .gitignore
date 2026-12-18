@@ -55,3 +55,4 @@ tool
 
 # Environment variables / API keys
 .env
+temp

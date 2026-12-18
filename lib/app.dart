@@ -1,26 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app_providers.dart';
 import 'features/premium/application/entitlement_controller.dart';
-import 'features/sudoku/presentation/pages/sudoku_home_page.dart';
-import 'route_observer.dart';
+import 'router/app_router.dart';
 import 'settings/gameplay_settings.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_settings.dart';
 
-class SudokuApp extends StatelessWidget {
-  const SudokuApp({
-    super.key,
-    required this.themeSettings,
-    required this.gameplaySettings,
-    required this.entitlements,
-  });
-
-  final ThemeSettings themeSettings;
-  final GameplaySettings gameplaySettings;
-  final EntitlementController entitlements;
+class SudokuApp extends ConsumerWidget {
+  const SudokuApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeSettings = ref.watch(themeSettingsProvider);
+    final gameplaySettings = ref.watch(gameplaySettingsProvider);
+    final entitlements = ref.watch(entitlementsProvider);
+    final router = ref.watch(routerProvider);
+
     return ListenableBuilder(
       listenable: Listenable.merge([
         themeSettings,
@@ -28,10 +25,10 @@ class SudokuApp extends StatelessWidget {
         entitlements,
       ]),
       builder: (context, _) {
-        return MaterialApp(
+        return MaterialApp.router(
           title: 'Sudoku',
           debugShowCheckedModeBanner: false,
-          navigatorObservers: [appRouteObserver],
+          routerConfig: router,
           theme: buildLightTheme(),
           darkTheme: buildDarkTheme(),
           themeMode: themeSettings.themeMode,
@@ -47,7 +44,6 @@ class SudokuApp extends StatelessWidget {
               ),
             );
           },
-          home: const SudokuHomePage(),
         );
       },
     );

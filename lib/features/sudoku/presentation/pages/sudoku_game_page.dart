@@ -5,6 +5,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../design_system/tokens.dart';
+import '../../../../design_system/widgets/glass_card.dart';
+import '../../../../design_system/widgets/premium_loading.dart';
 import '../../../../route_observer.dart';
 import '../../../../settings/gameplay_settings.dart';
 import '../../../../theme/sudoku_game_colors.dart';
@@ -1462,48 +1465,36 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                       key: const ValueKey('loading'),
                       color: colorScheme.surface.withValues(alpha: 0.82),
                       child: Center(
-                        child: Card(
-                          elevation: 2,
-                          shadowColor: colorScheme.shadow.withValues(
-                            alpha: 0.2,
+                        child: GlassCard(
+                          borderRadius: AppRadii.xl,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 28,
+                            vertical: 24,
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 28,
-                              vertical: 24,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox(
-                                  width: 36,
-                                  height: 36,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 3,
-                                    color: colorScheme.primary,
-                                  ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CubbyLoader(size: 56),
+                              const SizedBox(height: 16),
+                              Text(
+                                widget.resumeData != null
+                                    ? 'Restoring your puzzle…'
+                                    : 'Building puzzle…',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
                                 ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  widget.resumeData != null
-                                      ? 'Restoring your puzzle…'
-                                      : 'Building puzzle…',
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                widget.resumeData != null
+                                    ? 'Picking up right where you left off'
+                                    : 'Finding a unique ${widget.boardSize.label} grid for you',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  widget.resumeData != null
-                                      ? 'Picking up right where you left off'
-                                      : 'Finding a unique ${widget.boardSize.label} grid for you',
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

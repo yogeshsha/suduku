@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../design_system/tokens.dart';
+import '../../../design_system/widgets/cubby_3d_character.dart';
+import '../../../design_system/widgets/floating_3d_card.dart';
+import '../../../design_system/widgets/glass_card.dart';
+import '../../../design_system/widgets/premium_scaffold.dart';
 import '../../sudoku/presentation/navigation/page_transitions.dart';
 import '../../sudoku/presentation/widgets/fade_slide_in.dart';
 import '../application/entitlement_controller.dart';
@@ -59,136 +64,127 @@ class PremiumFeaturesPage extends StatelessWidget {
           'premium access cannot be purchased from this build.';
     }
 
-    return Scaffold(
-      backgroundColor: colorScheme.surfaceContainerLowest,
-      appBar: AppBar(
-        title: Text(
-          'Cubby Pro',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+    return PremiumScaffold(
+      title: 'Cubby Pro',
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.xl,
+          AppSpacing.sm,
+          AppSpacing.xl,
+          AppSpacing.xxxl,
         ),
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-          children: [
-            FadeSlideIn(
-              index: 0,
-              child: Container(
-                padding: const EdgeInsets.all(22),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(26),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      colorScheme.primaryContainer,
-                      colorScheme.secondaryContainer,
+        children: [
+          FadeSlideIn(
+            index: 0,
+            child: Floating3DCard(
+              padding: const EdgeInsets.all(22),
+              borderRadius: 26,
+              glowColor: colorScheme.primary,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colorScheme.primaryContainer,
+                  colorScheme.secondaryContainer,
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Cubby3DCharacter(
+                        size: 72,
+                        mood: controller.premiumActive
+                            ? Cubby3DMood.cheer
+                            : Cubby3DMood.idle,
+                        interactive: true,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Premium-level play, built in',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: colorScheme.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 24,
-                          backgroundColor: colorScheme.primary,
-                          child: Icon(
-                            controller.premiumActive
-                                ? Icons.workspace_premium_rounded
-                                : Icons.auto_awesome_rounded,
-                            color: colorScheme.onPrimary,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Text(
-                            'Premium-level play, built in',
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: colorScheme.onPrimaryContainer,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      heroMessage,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onPrimaryContainer.withValues(
-                          alpha: 0.9,
-                        ),
-                        height: 1.4,
+                  const SizedBox(height: 12),
+                  Text(
+                    heroMessage,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onPrimaryContainer.withValues(
+                        alpha: 0.9,
                       ),
+                      height: 1.4,
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            FadeSlideIn(
-              index: 1,
-              child: _InfoCard(
-                icon: Icons.cloud_off_rounded,
-                title: 'Works offline',
-                body:
-                    'Puzzles, hints, notes, statistics and your verified '
-                    'entitlement all live on this device. No network is needed '
-                    'to play or to keep unlocked features available.',
-                colorScheme: colorScheme,
-                theme: theme,
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text(
-              'Feature catalog',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 10),
-            for (final entry in categories.entries) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 10, bottom: 6),
-                child: Text(
-                  entry.key.toUpperCase(),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    letterSpacing: 1.1,
-                    fontWeight: FontWeight.w700,
                   ),
-                ),
+                ],
               ),
-              for (final feature in entry.value)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _FeatureRow(
-                    feature: feature,
-                    icon: _iconFor(feature),
-                    unlocked: controller.isUnlocked(feature),
-                    isPremium: controller.isPremiumFeature(feature),
-                  ),
-                ),
-            ],
-            const SizedBox(height: 12),
-            _InfoCard(
-              icon: Icons.receipt_long_rounded,
-              title: 'Billing integration required',
+            ),
+          ),
+          const SizedBox(height: 18),
+          FadeSlideIn(
+            index: 1,
+            child: _InfoCard(
+              icon: Icons.cloud_off_rounded,
+              title: 'Works offline',
               body:
-                  'This build does not include a payment SDK and never fakes a '
-                  'purchase. To sell paid access: (1) mark features premium in '
-                  'FeaturePolicy, (2) add an approved billing/restore adapter, '
-                  'and (3) call applyVerifiedStoreEntitlement only after the '
-                  'store confirms a purchase or restore.',
+                  'Puzzles, hints, notes, statistics and your verified '
+                  'entitlement all live on this device. No network is needed '
+                  'to play or to keep unlocked features available.',
               colorScheme: colorScheme,
               theme: theme,
             ),
+          ),
+          const SizedBox(height: 22),
+          Text(
+            'Feature catalog',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (final entry in categories.entries) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 6),
+              child: Text(
+                entry.key.toUpperCase(),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            for (final feature in entry.value)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _FeatureRow(
+                  feature: feature,
+                  icon: _iconFor(feature),
+                  unlocked: controller.isUnlocked(feature),
+                  isPremium: controller.isPremiumFeature(feature),
+                ),
+              ),
           ],
-        ),
+          const SizedBox(height: 12),
+          _InfoCard(
+            icon: Icons.receipt_long_rounded,
+            title: 'Billing integration required',
+            body:
+                'This build does not include a payment SDK and never fakes a '
+                'purchase. To sell paid access: (1) mark features premium in '
+                'FeaturePolicy, (2) add an approved billing/restore adapter, '
+                'and (3) call applyVerifiedStoreEntitlement only after the '
+                'store confirms a purchase or restore.',
+            colorScheme: colorScheme,
+            theme: theme,
+          ),
+        ],
       ),
     );
   }
@@ -212,15 +208,9 @@ class _FeatureRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final locked = isPremium && !unlocked;
-    return Container(
+    return GlassCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.65),
-        ),
-      ),
+      borderRadius: 18,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -300,15 +290,9 @@ class _InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return GlassCard(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.6),
-        ),
-      ),
+      borderRadius: 18,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
