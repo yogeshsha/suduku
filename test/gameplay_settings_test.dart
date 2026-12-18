@@ -14,7 +14,7 @@ void main() {
     await settings.load();
     expect(settings.autoNotes, isFalse);
     expect(settings.errorHighlighting, isTrue);
-    expect(settings.strictMistakes, isFalse);
+    expect(settings.strictMistakes, isTrue);
     expect(settings.customDifficultyEnabled, isFalse);
     expect(settings.customClues6, 24);
     expect(settings.customClues12, 96);

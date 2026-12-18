@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../route_observer.dart';
@@ -9,9 +12,12 @@ import '../../../../theme/theme_mode_picker_button.dart';
 import '../../../premium/application/entitlement_controller.dart';
 import '../../../premium/domain/premium_feature.dart';
 import '../../../premium/presentation/premium_gate.dart';
+import '../../application/sudoku_ai_controller.dart';
 import '../../application/sudoku_game_controller.dart';
 import '../../data/tutorial_repository.dart';
 import '../../data/win_history_repository.dart';
+import '../../domain/ai/sudoku_ai_decision.dart';
+import '../../domain/ai/sudoku_ai_state.dart';
 import '../../domain/game_difficulty.dart';
 import '../../domain/sudoku_board_size.dart';
 import '../../domain/sudoku_logic.dart';
@@ -72,8 +78,65 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     boardSize: widget.boardSize,
     customClueTarget: widget.customClueTarget,
   );
+  final SudokuAiController _aiController = SudokuAiController();
   bool _outcomeDialogScheduled = false;
   bool _mistakeDialogScheduled = false;
+
+  // Jev-related bookkeeping. Kept entirely separate from the deterministic
+  // game state above — see SudokuAiController for why.
+  int? _lastCellsRemaining;
+  DateTime? _lastProgressAt;
+  DateTime? _lastMistakeAt;
+  DateTime? _lastHintAt;
+  GameDifficulty? _pendingDifficultySuggestion;
+
+  // Tracks repeated hint taps on the same cell: the first tap asks Jev for a
+  // graduated hint level, a second tap on that same cell (the subtle nudge
+  // wasn't enough) just reveals the value directly.
+  (int, int)? _hintTapCell;
+  int _hintTapCount = 0;
+
+  static final _hintRandom = math.Random();
+
+  /// Multiple phrasings per level so repeated hints don't read like a
+  /// canned response. `none` here only ever backs the ambient nudge in
+  /// [_onSmartHintAvailable] — see [_onHintPressed] for why the explicit
+  /// hint button never shows it.
+  static const _hintMessages = <SmartHintType, List<String>>{
+    SmartHintType.none: [
+      "You're doing great — no hint needed yet.",
+      "Looking solid! You don't need a hand here.",
+      "You've got this one — trust your logic.",
+    ],
+    SmartHintType.subtle: [
+      'Look carefully at the highlighted row, column, and box.',
+      "There's a pattern hiding in this row and box — take another look.",
+      'Scan the highlighted lines again — something stands out.',
+    ],
+    SmartHintType.logic: [
+      'Focus on numbers that can only go in one spot among the remaining '
+          'candidates.',
+      'Try elimination: which digit fits in only one open cell nearby?',
+      "Look for a number that's missing from this box but has nowhere "
+          'else to go.',
+    ],
+    SmartHintType.elimination: [
+      'Check which candidates are already used in this row and column.',
+      'Cross off the digits already placed nearby — one candidate should '
+          'stand out.',
+      'Compare this row and column — a number is already being ruled out.',
+    ],
+    SmartHintType.cell: [
+      'Keep an eye on this cell…',
+      'Watch closely — the answer is right here.',
+      'This cell just got a little easier.',
+    ],
+  };
+
+  String _pickHintMessage(SmartHintType type) {
+    final options = _hintMessages[type] ?? const ['Here\'s a hint.'];
+    return options[_hintRandom.nextInt(options.length)];
+  }
 
   bool _userPaused = false;
   bool _routeCovered = false;
@@ -116,6 +179,8 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_onController);
+    _controller.elapsedLabelNotifier.addListener(_maybeCheckStuck);
+    _aiController.smartHintAvailableNotifier.addListener(_onSmartHintAvailable);
     final resume = widget.resumeData;
     if (resume == null) {
       _controller.setDifficulty(widget.difficulty);
@@ -160,7 +225,12 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     }
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onController);
+    _controller.elapsedLabelNotifier.removeListener(_maybeCheckStuck);
+    _aiController.smartHintAvailableNotifier.removeListener(
+      _onSmartHintAvailable,
+    );
     _controller.dispose();
+    _aiController.dispose();
     super.dispose();
   }
 
@@ -213,6 +283,24 @@ class _SudokuGamePageState extends State<SudokuGamePage>
 
   void _beginNewGame() {
     setState(() => _userPaused = false);
+    _lastCellsRemaining = null;
+    _lastProgressAt = null;
+    _lastMistakeAt = null;
+    _lastHintAt = null;
+    _hintTapCell = null;
+    _hintTapCount = 0;
+    _aiController.resetForNewGame();
+    final suggestion = _pendingDifficultySuggestion;
+    if (suggestion != null) {
+      _pendingDifficultySuggestion = null;
+      if (kDebugMode) {
+        debugPrint(
+          '[JevUI] applying Jev-adjusted difficulty for next puzzle: '
+          '${suggestion.name}',
+        );
+      }
+      _controller.setDifficulty(suggestion);
+    }
     unawaited(
       _controller.startNewGame().then((_) {
         if (mounted) {
@@ -349,8 +437,10 @@ class _SudokuGamePageState extends State<SudokuGamePage>
 
     if (_controller.mistakes > _prevMistakes) {
       _errorToken++;
+      _lastMistakeAt = DateTime.now();
     }
     _prevMistakes = _controller.mistakes;
+    _trackAiProgressSignal();
 
     final playing =
         !_controller.loading &&
@@ -374,6 +464,270 @@ class _SudokuGamePageState extends State<SudokuGamePage>
       _showCelebrationMessage('Box complete! 🔥');
     }
     _prevCompletedBoxes = boxes;
+  }
+
+  // --- Jev AI wiring -------------------------------------------------
+  //
+  // Everything below builds the compact, non-sensitive `SudokuAiState`
+  // snapshot and decides *when* it's worth asking Jev anything. None of it
+  // touches Sudoku rules — the engine above remains the only source of
+  // truth for the board.
+
+  int _countEmptyCells() {
+    final dim = _controller.puzzleDimension;
+    var count = 0;
+    for (var r = 0; r < dim; r++) {
+      for (var c = 0; c < dim; c++) {
+        if (_controller.cellAt(r, c) == 0) count++;
+      }
+    }
+    return count;
+  }
+
+  /// Updates "time since last meaningful progress" whenever the number of
+  /// empty cells drops (i.e. a correct digit landed).
+  void _trackAiProgressSignal() {
+    if (!_controller.hasPlayableGrid || _controller.loading) return;
+    final remaining = _countEmptyCells();
+    final last = _lastCellsRemaining;
+    if (last == null || remaining < last) {
+      _lastProgressAt = DateTime.now();
+    }
+    _lastCellsRemaining = remaining;
+  }
+
+  SudokuAiState _buildAiState() {
+    final dim = _controller.puzzleDimension;
+    final now = DateTime.now();
+    final recentMistake =
+        _lastMistakeAt != null &&
+        now.difference(_lastMistakeAt!) <= const Duration(seconds: 15);
+    final recentHint =
+        _lastHintAt != null &&
+        now.difference(_lastHintAt!) <= const Duration(seconds: 15);
+    return SudokuAiState(
+      difficulty: _controller.difficulty,
+      boardDimension: dim,
+      maxMistakes: _controller.maxMistakes,
+      mistakes: _controller.mistakes,
+      hintsUsed: _controller.hintsUsed,
+      cellsRemaining: _lastCellsRemaining ?? _countEmptyCells(),
+      totalCells: dim * dim,
+      elapsedSeconds: _controller.elapsed.inSeconds,
+      recentlyMadeMistake: recentMistake,
+      recentlyUsedHint: recentHint,
+    );
+  }
+
+  /// Feature A trigger. Called on every elapsed-time tick (once a second),
+  /// but [SudokuAiController.checkIfStuck] is a no-op unless the player also
+  /// looks stuck *and* the shared cooldown has elapsed — so this does not
+  /// mean an API call every second.
+  void _maybeCheckStuck() {
+    if (!mounted || !_aiController.isConfigured) return;
+    if (!_controller.canPlay) return;
+    final now = DateTime.now();
+    final secondsSinceProgress = now
+        .difference(_lastProgressAt ?? now)
+        .inSeconds;
+    final looksStuck =
+        _controller.mistakes >= 2 ||
+        secondsSinceProgress >= 45 ||
+        (_controller.hintsUsed >= 1 && secondsSinceProgress >= 20);
+    if (!looksStuck) return;
+    if (kDebugMode) {
+      debugPrint(
+        '[JevUI] stuck heuristic matched (mistakes=${_controller.mistakes}, '
+        'hintsUsed=${_controller.hintsUsed}, '
+        'secondsSinceProgress=$secondsSinceProgress) → asking Jev',
+      );
+    }
+    unawaited(_aiController.checkIfStuck(_buildAiState()));
+  }
+
+  void _onSmartHintAvailable() {
+    if (!mounted) return;
+    if (!_aiController.smartHintAvailableNotifier.value) return;
+    if (!_controller.canPlay) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Need a hand? A smart hint is ready for you.'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: 'Hint',
+          onPressed: () => unawaited(_onHintPressed()),
+        ),
+      ),
+    );
+  }
+
+  /// Feature B. Wraps the existing hint button: Jev only chooses how much to
+  /// help, the deterministic solver (via [SudokuGameController.applyHint])
+  /// still owns the actual value.
+  ///
+  /// The player explicitly asked for help by tapping this button, so
+  /// [SmartHintType.none] is never shown here as "no hint for you" — that
+  /// would punish an explicit request and feel like the button is broken.
+  /// `none` is only meaningful for the ambient, unprompted nudge in
+  /// [_onSmartHintAvailable]; here it's treated as the same floor as
+  /// [SmartHintType.subtle] so every tap gets *something*.
+  Future<void> _onHintPressed() async {
+    if (!_controller.canHint) return;
+
+    final selectedCell = (_controller.selectedRow!, _controller.selectedCol!);
+    final isRepeatTap = _hintTapCell == selectedCell;
+    _hintTapCell = selectedCell;
+    _hintTapCount = isRepeatTap ? _hintTapCount + 1 : 1;
+
+    if (_hintTapCount >= 2) {
+      // The player already got a graduated nudge on this exact cell and
+      // asked again — stop making them ask a third time and just reveal.
+      if (kDebugMode) {
+        debugPrint(
+          '[JevUI] hint button tapped again on the same cell → revealing '
+          'directly (skipping Jev)',
+        );
+      }
+      _hintTapCell = null;
+      _hintTapCount = 0;
+      _lastHintAt = DateTime.now();
+      _controller.applyHint();
+      return;
+    }
+
+    final state = _buildAiState();
+    final decision = await _aiController.resolveHintType(state);
+    if (!mounted) return;
+    if (kDebugMode) {
+      debugPrint('[JevUI] hint button → Jev chose "${decision.type.name}"');
+    }
+    switch (decision.type) {
+      case SmartHintType.reveal:
+        if (_controller.canHint) {
+          _hintTapCell = null;
+          _hintTapCount = 0;
+          _lastHintAt = DateTime.now();
+          _controller.applyHint();
+        }
+      case SmartHintType.none:
+        _showHintWithReveal(
+          SmartHintType.subtle,
+          selectedCell.$1,
+          selectedCell.$2,
+        );
+      case SmartHintType.subtle:
+        _showHintWithReveal(
+          SmartHintType.subtle,
+          selectedCell.$1,
+          selectedCell.$2,
+        );
+      case SmartHintType.logic:
+        _showHintWithReveal(
+          SmartHintType.logic,
+          selectedCell.$1,
+          selectedCell.$2,
+        );
+      case SmartHintType.elimination:
+        _showHintWithReveal(
+          SmartHintType.elimination,
+          selectedCell.$1,
+          selectedCell.$2,
+        );
+      case SmartHintType.cell:
+        _showHintWithReveal(
+          SmartHintType.cell,
+          selectedCell.$1,
+          selectedCell.$2,
+        );
+    }
+  }
+
+  /// Shows [type]'s message plus the correct value for ([row], [col])
+  /// blurred out behind a "Reveal" action — every hint level gets the same
+  /// escalation path, not just [SmartHintType.cell]. The player chooses
+  /// whether to actually see (and commit) it, rather than it being shown
+  /// outright. Tapping Reveal calls [SudokuGameController.applyHint] for
+  /// real (writes the value, counts as a hint) — but only if the same cell
+  /// is still selected, since the snackbar can outlive the player moving
+  /// elsewhere.
+  void _showHintWithReveal(SmartHintType type, int row, int col) {
+    final message = _pickHintMessage(type);
+    final peek = _controller.peekSolutionValue(row, col);
+    if (peek == null) {
+      _showHintMessage(message);
+      return;
+    }
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: _NumberHintSnackContent(
+          message: message,
+          number: peek,
+          onReveal: () {
+            if (kDebugMode) {
+              debugPrint('[JevUI] hint revealed by player at ($row, $col)');
+            }
+            if (_controller.selectedRow != row ||
+                _controller.selectedCol != col ||
+                !_controller.canHint) {
+              return;
+            }
+            _hintTapCell = null;
+            _hintTapCount = 0;
+            _lastHintAt = DateTime.now();
+            _controller.applyHint();
+          },
+        ),
+      ),
+    );
+  }
+
+  void _showHintMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Feature C. Fire-and-forget: kicked off right when a puzzle ends so the
+  /// answer (if any) is ready by the time the player taps "New game" from
+  /// the outcome dialog, without making them wait for it.
+  void _requestDifficultyAdjustment() {
+    if (!_aiController.isConfigured) return;
+    final state = _buildAiState();
+    unawaited(
+      _aiController.resolveDifficultyAdjustment(state).then((decision) {
+        if (!mounted) return;
+        _pendingDifficultySuggestion = _adjustedDifficulty(
+          _controller.difficulty,
+          decision.adjustment,
+        );
+        if (kDebugMode) {
+          debugPrint(
+            '[JevUI] post-puzzle → Jev says "${decision.adjustment.name}", '
+            'next puzzle will be ${_pendingDifficultySuggestion!.name} '
+            '(was ${_controller.difficulty.name})',
+          );
+        }
+      }),
+    );
+  }
+
+  GameDifficulty _adjustedDifficulty(
+    GameDifficulty current,
+    DifficultyAdjustment adjustment,
+  ) {
+    final order = GameDifficulty.values;
+    final delta = switch (adjustment) {
+      DifficultyAdjustment.easier => -1,
+      DifficultyAdjustment.same => 0,
+      DifficultyAdjustment.harder => 1,
+    };
+    final next = (order.indexOf(current) + delta).clamp(0, order.length - 1);
+    return order[next];
   }
 
   Set<int> _completedBoxIndexes() {
@@ -492,6 +846,8 @@ class _SudokuGamePageState extends State<SudokuGamePage>
     );
     if (!mounted) return;
     if (_controller.pendingOutcome != outcome) return;
+
+    _requestDifficultyAdjustment();
 
     if (outcome == SudokuGameOutcome.won) {
       final time = _controller.elapsedLabel;
@@ -1070,7 +1426,7 @@ class _SudokuGamePageState extends State<SudokuGamePage>
                           digitsFullyPlaced: _controller.digitsFullyPlaced,
                           onDigit: _controller.numberPadDigit,
                           onErase: _controller.clearCell,
-                          onHint: _controller.applyHint,
+                          onHint: () => unawaited(_onHintPressed()),
                           hintButtonKey: _hintButtonKey,
                           notesMode: _controller.notesMode,
                         ),
@@ -1386,6 +1742,84 @@ class _GameStatCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Content of the "cell" smart-hint snackbar: a message line plus the
+/// correct number blurred out behind a "Reveal" action. Manages its own
+/// local reveal/hide state (independent of the page's rebuilds) and calls
+/// [onReveal] exactly once, the moment the player actually asks to see it.
+class _NumberHintSnackContent extends StatefulWidget {
+  const _NumberHintSnackContent({
+    required this.message,
+    required this.number,
+    required this.onReveal,
+  });
+
+  final String message;
+  final int number;
+  final VoidCallback onReveal;
+
+  @override
+  State<_NumberHintSnackContent> createState() =>
+      _NumberHintSnackContentState();
+}
+
+class _NumberHintSnackContentState extends State<_NumberHintSnackContent> {
+  bool _revealed = false;
+
+  void _reveal() {
+    if (_revealed) return;
+    setState(() => _revealed = true);
+    widget.onReveal();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final numberStyle = const TextStyle(
+      fontSize: 20,
+      fontWeight: FontWeight.w800,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(widget.message),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Your number: '),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: _revealed
+                        ? Text(
+                            '${widget.number}',
+                            key: const ValueKey('revealed'),
+                            style: numberStyle,
+                          )
+                        : ImageFiltered(
+                            key: const ValueKey('hidden'),
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: 5,
+                              sigmaY: 5,
+                            ),
+                            child: Text('${widget.number}', style: numberStyle),
+                          ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (!_revealed)
+          TextButton(onPressed: _reveal, child: const Text('Reveal')),
+      ],
     );
   }
 }

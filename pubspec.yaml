@@ -13,6 +13,7 @@ dependencies:
 
   cupertino_icons: ^1.0.8
   fludoku: ^4.0.5
+  http: ^1.2.2
   shared_preferences: ^2.5.5
   upgrader: ^13.6.0
 

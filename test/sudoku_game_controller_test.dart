@@ -46,8 +46,8 @@ void main() {
 
       controller.undo();
       controller.selectCell(0, 1);
-      controller.inputDigit(3);
-      expect(controller.cellAt(0, 1), 3);
+      controller.inputDigit(2);
+      expect(controller.cellAt(0, 1), 2);
       expect(controller.canRedo, isFalse);
     });
 
@@ -172,20 +172,35 @@ void main() {
       expect(controller.lastMistakeAnalysis!.explanation, contains('row 1'));
     });
 
-    test('strict mistake mode rejects locally valid wrong digits', () async {
-      final controller = await resume(savedGame4());
-      controller.configureGameplay(
-        autoNotes: false,
-        errorHighlighting: true,
-        strictMistakes: true,
-      );
-      controller.selectCell(0, 1);
-      controller.inputDigit(3); // locally valid, but solution is 2
-      expect(controller.cellAt(0, 1), 0);
-      expect(controller.mistakes, 1);
-      expect(controller.lastMistakeAnalysis, isNotNull);
-      expect(controller.lastMistakeAnalysis!.hasConflicts, isFalse);
-    });
+    test(
+      'strict mistake mode rejects locally valid wrong digits by default',
+      () async {
+        final controller = await resume(savedGame4());
+        expect(controller.strictMistakes, isTrue);
+        controller.selectCell(0, 1);
+        controller.inputDigit(3); // locally valid, but solution is 2
+        expect(controller.cellAt(0, 1), 0);
+        expect(controller.mistakes, 1);
+        expect(controller.lastMistakeAnalysis, isNotNull);
+        expect(controller.lastMistakeAnalysis!.hasConflicts, isFalse);
+      },
+    );
+
+    test(
+      'opting out of strict checking allows locally legal wrong digits',
+      () async {
+        final controller = await resume(savedGame4());
+        controller.configureGameplay(
+          autoNotes: false,
+          errorHighlighting: true,
+          strictMistakes: false,
+        );
+        controller.selectCell(0, 1);
+        controller.inputDigit(3); // locally legal, not the solution
+        expect(controller.cellAt(0, 1), 3);
+        expect(controller.mistakes, 0);
+      },
+    );
 
     test('losing all hearts ends the game', () async {
       final controller = await resume(savedGame4(mistakes: 2));
@@ -262,6 +277,19 @@ void main() {
       // Board digits are unchanged by a pure elimination hint.
       expect(controller.cellAt(6, 1), 0);
     });
+
+    test(
+      'peekSolutionValue reads the solution without mutating the board',
+      () async {
+        final controller = await resume(savedGame4());
+        expect(controller.peekSolutionValue(0, 1), 2);
+        expect(controller.peekSolutionValue(3, 3), 1);
+        expect(controller.peekSolutionValue(-1, 0), isNull);
+        expect(controller.cellAt(0, 1), 0);
+        expect(controller.hintsUsed, 0);
+        expect(controller.canUndo, isFalse);
+      },
+    );
 
     test('Cubby hint reveals the selected cell from the solution', () async {
       final controller = await resume(savedGame4());

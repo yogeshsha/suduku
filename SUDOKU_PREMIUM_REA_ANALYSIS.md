@@ -348,7 +348,7 @@ Widget tests pump the grid through hint/error transitions and assert animations 
 
 - New/modified source files and tests listed in the final implementation summary; all tests pass via `flutter test`.
 - Test coverage includes: candidate computation, all placement/elimination techniques, preferred-cell hinting, logical solve correctness, mistake analysis and conflict highlighting, undo/redo/checkpoint, manual/auto notes and persistence, smart-hint and elimination application, solution reveal, completion via hint and digit, strict mistakes, entitlements (free/premium/verified/persisted), statistics aggregation/streaks, gameplay settings persistence/clamping/corruption tolerance, 6×6 custom clue uniqueness, saved-game backward compatibility/offline repositories, widget animation state transitions, notes-mode pad copy, and premium hub rendering.
-- Verification run: `dart format .` (0 changed after formatting), `flutter analyze` (0 errors, 0 warnings; 34 info-level notices, mostly Flutter SDK `material.dart` deprecation notices and one pre-existing unnecessary import), `flutter test` (44/44 passed).
+- Verification run: `dart format .` (0 changed after formatting), `flutter analyze` (0 errors, 0 warnings; 33 info-level notices, mostly Flutter SDK `material.dart` deprecation notices), `flutter test` (46/46 passed after merging the remote Jev AI branch).
 
 ### 12.4 Modified and added files
 

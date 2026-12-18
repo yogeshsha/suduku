@@ -13,7 +13,7 @@ class GameplaySettings extends ChangeNotifier {
 
   bool _autoNotes = false;
   bool _errorHighlighting = true;
-  bool _strictMistakes = false;
+  bool _strictMistakes = true;
   bool _customDifficultyEnabled = false;
   int _customClues6 = 24;
   int _customClues12 = 96;

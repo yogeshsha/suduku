@@ -72,7 +72,11 @@ class SudokuGameController extends ChangeNotifier {
   bool _notesMode = false;
   bool _autoNotes = false;
   bool _errorHighlighting = true;
-  bool _strictMistakes = false;
+
+  /// On by default so every committed digit matches [_solutionValues].
+  /// This keeps the live board consistent for hint previews and the Jev AI
+  /// hint flow; it can be switched off in Settings for conflict-only play.
+  bool _strictMistakes = true;
   final List<Set<int>> _notes = <Set<int>>[];
 
   // Undo / redo / checkpoint.
@@ -117,6 +121,18 @@ class SudokuGameController extends ChangeNotifier {
     final sol = _solutionValues;
     if (sol == null) return null;
     return [for (final row in sol) List<int>.unmodifiable(row)];
+  }
+
+  /// Read-only peek at the solution's value for a cell, for UI previews
+  /// (e.g. a temporary "ghost digit" ahead of a full [applyHint]). Never
+  /// writes to the board and never counts as a hint.
+  int? peekSolutionValue(int row, int col) {
+    final sol = _solutionValues;
+    if (sol == null) return null;
+    if (row < 0 || col < 0 || row >= sol.length || col >= sol[row].length) {
+      return null;
+    }
+    return sol[row][col];
   }
 
   bool get canUndo => canPlay && _undoStack.isNotEmpty;
@@ -645,6 +661,18 @@ class SudokuGameController extends ChangeNotifier {
 
     if (digit < 1 || digit > maxDigit) return;
     final grid = _currentGrid();
+    final sol = _solutionValues;
+    if (sol == null) return;
+
+    // Validate committed digits against the puzzle solution, not only local
+    // row/column/box legality. A locally legal but wrong digit would let the
+    // live board drift away from `_solutionValues`, which hint previews and
+    // `applyHint()` rely on. Notes mode is handled above and is never treated
+    // as a committed answer.
+    if (_strictMistakes && digit != sol[row][col]) {
+      _registerMistake(row: row, col: col, digit: digit, grid: grid);
+      return;
+    }
     final conflicts = SudokuLogic.conflictsFor(
       grid,
       row,
@@ -653,10 +681,7 @@ class SudokuGameController extends ChangeNotifier {
       boxRows: boxRowsResolved,
       boxCols: boxColsResolved,
     );
-    final sol = _solutionValues;
-    final strictMismatch =
-        _strictMistakes && sol != null && sol[row][col] != digit;
-    if (conflicts.isNotEmpty || strictMismatch) {
+    if (conflicts.isNotEmpty) {
       _registerMistake(row: row, col: col, digit: digit, grid: grid);
       return;
     }
