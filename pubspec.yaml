@@ -20,6 +20,7 @@ dependencies:
   go_router: ^18.2.1
   rive: ^0.14.11
   flutter_3d_controller: ^3.0.0
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:

@@ -8,6 +8,7 @@ import '../../../design_system/widgets/cubby_3d_character.dart';
 import '../../../design_system/widgets/cubby_3d_model.dart';
 import '../../../design_system/widgets/floating_3d_card.dart';
 import '../../../design_system/widgets/glass_card.dart';
+import '../../../design_system/widgets/premium_button.dart';
 import '../../../design_system/widgets/premium_empty_state.dart';
 import '../../../design_system/widgets/premium_loading.dart';
 import '../../../design_system/widgets/premium_scaffold.dart';
@@ -16,6 +17,7 @@ import '../../../theme/sudoku_game_colors.dart';
 import '../../../theme/theme_mode_picker_button.dart';
 import '../../sudoku/domain/sudoku_stats.dart';
 import '../../sudoku/domain/sudoku_win_record.dart';
+import '../data/store_rating_launcher.dart';
 
 /// Personal dashboard: avatar/profile card, solving stats, achievements,
 /// Rive interaction, 3D model showcase and onboarding replay.
@@ -90,7 +92,7 @@ class ProfilePage extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            const _ShowcaseSection(),
+            _ShowcaseSection(onRateOnStore: () => _openStoreRating(context)),
             const SizedBox(height: AppSpacing.xl),
             _QuickActions(
               onReplayOnboarding: () => context.push('/onboarding?replay=1'),
@@ -100,6 +102,17 @@ class ProfilePage extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _openStoreRating(BuildContext context) async {
+    final opened = await openPlayStoreRating();
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Could not open the Play Store. Please try again.'),
+        ),
+      );
+    }
   }
 
   Future<void> _editDisplayName(BuildContext context, WidgetRef ref) async {
@@ -546,7 +559,9 @@ class _AchievementChip extends StatelessWidget {
 }
 
 class _ShowcaseSection extends StatelessWidget {
-  const _ShowcaseSection();
+  const _ShowcaseSection({required this.onRateOnStore});
+
+  final VoidCallback onRateOnStore;
 
   @override
   Widget build(BuildContext context) {
@@ -594,8 +609,8 @@ class _ShowcaseSection extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'Drag to tilt the tile, or open the 3D viewer for the live '
-                'flutter_3d_controller model.',
+                'Drag to tilt the tile, or open the 3D viewer to see it up '
+                'close.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                   height: 1.4,
@@ -609,6 +624,7 @@ class _ShowcaseSection extends StatelessWidget {
         const SizedBox(height: AppSpacing.md),
         GlassCard(
           padding: const EdgeInsets.all(AppSpacing.lg),
+          onTap: onRateOnStore,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 480;
@@ -617,27 +633,40 @@ class _ShowcaseSection extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'How is your Cubby experience?',
+                    'Enjoying Cubby?',
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Tap the stars — this interactive Rive state machine '
-                    'responds right on your touch.',
+                    'Tap the stars to rate us on the Play Store.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       height: 1.4,
                     ),
                   ),
+                  const SizedBox(height: AppSpacing.md),
+                  PremiumButton(
+                    label: 'Rate on Play Store',
+                    icon: Icons.star_rounded,
+                    compact: true,
+                    expand: false,
+                    onPressed: onRateOnStore,
+                  ),
                 ],
               );
-              final stars = RiveCubby(
-                asset: 'assets/animations/cubby_rating.riv',
-                width: 190,
-                height: 84,
-                fallback: _FallbackStars(active: scheme.primary),
+              final stars = GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onRateOnStore,
+                child: IgnorePointer(
+                  child: RiveCubby(
+                    asset: 'assets/animations/cubby_rating.riv',
+                    width: 190,
+                    height: 84,
+                    fallback: _FallbackStars(active: scheme.primary),
+                  ),
+                ),
               );
               if (wide) {
                 return Row(
@@ -706,8 +735,8 @@ class _QuickActions extends StatelessWidget {
         children: [
           ListTile(
             leading: Icon(Icons.replay_rounded, color: scheme.primary),
-            title: const Text('Replay onboarding'),
-            subtitle: const Text('See the Cubby tour again'),
+            title: const Text('Replay Cubby tour'),
+            subtitle: const Text('Walk through the intro again'),
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: onReplayOnboarding,
           ),

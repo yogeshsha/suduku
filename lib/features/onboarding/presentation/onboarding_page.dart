@@ -67,7 +67,7 @@ const _steps = <_OnboardingStep>[
         'your profile. Everything is stored on this device and works '
         'beautifully offline.',
     features: [
-      'Aurora shaders, soft glass and floating cards',
+      'Aurora-lit backgrounds, soft glass and floating cards',
       'Personal profile, stats and achievements',
       'Light and dark themes tuned for every size',
     ],

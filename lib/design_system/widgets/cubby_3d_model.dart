@@ -97,7 +97,7 @@ class _OpenViewerButton extends StatelessWidget {
               Icon(Icons.view_in_ar_rounded, size: 16, color: scheme.primary),
               const SizedBox(width: 5),
               Text(
-                '3D viewer',
+                'View in 3D',
                 style: Theme.of(
                   context,
                 ).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800),
@@ -202,7 +202,7 @@ class _Cubby3DViewerPageState extends State<Cubby3DViewerPage> {
               ),
               child: Text(
                 nativeAvailable
-                    ? 'Drag to orbit • flutter_3d_controller'
+                    ? 'Drag to orbit the tile'
                     : 'Drag the tile to tilt it',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(

@@ -449,7 +449,7 @@ class _SudokuHomePageState extends ConsumerState<SudokuHomePage>
                   _DashboardLink(
                     icon: Icons.workspace_premium_rounded,
                     title: 'Cubby Pro & features',
-                    subtitle: 'Feature catalog',
+                    subtitle: "See what's included",
                     color: gameColors.pink,
                     onTap: () => context.push('/premium'),
                   ),
@@ -529,11 +529,15 @@ class _HeroCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
                 children: [
                   _HeroTag(icon: Icons.offline_bolt_rounded, label: 'Offline'),
-                  const SizedBox(width: 6),
-                  _HeroTag(icon: Icons.auto_awesome_rounded, label: '3D UI'),
+                  _HeroTag(
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'Premium 3D',
+                  ),
                 ],
               ),
             ],

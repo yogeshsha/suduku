@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../design_system/tokens.dart';
 import '../../../../design_system/widgets/cubby_3d_character.dart';
@@ -77,139 +78,136 @@ class _SudokuStatsPageState extends State<SudokuStatsPage> {
         ),
         const ThemeModePickerButton(),
       ],
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: _loading || summary == null
-            ? ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: const [
-                  SizedBox(height: 80),
-                  PremiumLoadingView(label: 'Crunching your stats…'),
-                ],
-              )
-            : summary.isEmpty
-            ? ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.xl,
-                  AppSpacing.lg,
-                  AppSpacing.xl,
-                  AppSpacing.xxxl,
-                ),
-                children: [
-                  PremiumEmptyState(
-                    title: 'No statistics yet',
-                    message:
-                        'Finish a puzzle and your win rate, best times, '
-                        'streaks and per-difficulty breakdown will appear '
-                        'here.',
-                    mood: Cubby3DMood.oops,
-                    actionLabel: 'Refresh',
-                    onAction: _load,
-                  ),
-                ],
-              )
-            : ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.xl,
-                  AppSpacing.sm,
-                  AppSpacing.xl,
-                  AppSpacing.xxxl,
-                ),
-                children: [
-                  FadeSlideIn(
-                    index: 0,
-                    child: _OverviewCard(
-                      summary: summary,
-                      colorScheme: colorScheme,
-                      theme: theme,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  FadeSlideIn(
-                    index: 1,
-                    child: GridView.count(
-                      padding: EdgeInsets.zero,
-                      crossAxisCount: columns,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      mainAxisSpacing: AppSpacing.sm,
-                      crossAxisSpacing: AppSpacing.sm,
-                      childAspectRatio: columns >= 4 ? 1.55 : 1.65,
-                      children: [
-                        _MetricCard(
-                          icon: Icons.emoji_events_rounded,
-                          label: 'Wins',
-                          value: '${summary.wins}',
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        ),
-                        _MetricCard(
-                          icon: Icons.highlight_off_rounded,
-                          label: 'Losses',
-                          value: '${summary.losses}',
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        ),
-                        _MetricCard(
-                          icon: Icons.timer_rounded,
-                          label: 'Best win time',
-                          value: summary.bestWinTime == null
-                              ? '—'
-                              : _formatDuration(summary.bestWinTime!),
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        ),
-                        _MetricCard(
-                          icon: Icons.av_timer_rounded,
-                          label: 'Average win',
-                          value: summary.averageWinTime == null
-                              ? '—'
-                              : _formatDuration(summary.averageWinTime!),
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        ),
-                        _MetricCard(
-                          icon: Icons.hourglass_bottom_rounded,
-                          label: 'Total play time',
-                          value: _formatTotalTime(summary.totalPlayTime),
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        ),
-                        _MetricCard(
-                          icon: Icons.lightbulb_outline_rounded,
-                          label: 'Hints per game',
-                          value: summary.averageHintsPerGame.toStringAsFixed(1),
-                          colorScheme: colorScheme,
-                          theme: theme,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-                  FadeSlideIn(
-                    index: 2,
-                    child: _GroupSection(
-                      title: 'By difficulty',
-                      groups: summary.byDifficulty,
-                      colorScheme: colorScheme,
-                      theme: theme,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  FadeSlideIn(
-                    index: 3,
-                    child: _GroupSection(
-                      title: 'By board size',
-                      groups: summary.byDimension,
-                      colorScheme: colorScheme,
-                      theme: theme,
-                    ),
-                  ),
-                ],
+      body: _loading || summary == null
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 80),
+                PremiumLoadingView(label: 'Crunching your stats…'),
+              ],
+            )
+          : summary.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.lg,
+                AppSpacing.xl,
+                AppSpacing.xxxl,
               ),
-      ),
+              children: [
+                PremiumEmptyState(
+                  title: 'No statistics yet',
+                  message:
+                      'Play a puzzle and your win rate, best times, streaks '
+                      'and per-difficulty breakdown will appear here.',
+                  mood: Cubby3DMood.oops,
+                  actionLabel: 'Play',
+                  actionIcon: Icons.play_arrow_rounded,
+                  onAction: () => context.go('/'),
+                ),
+              ],
+            )
+          : ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.sm,
+                AppSpacing.xl,
+                AppSpacing.xxxl,
+              ),
+              children: [
+                FadeSlideIn(
+                  index: 0,
+                  child: _OverviewCard(
+                    summary: summary,
+                    colorScheme: colorScheme,
+                    theme: theme,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                FadeSlideIn(
+                  index: 1,
+                  child: GridView.count(
+                    padding: EdgeInsets.zero,
+                    crossAxisCount: columns,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: AppSpacing.sm,
+                    crossAxisSpacing: AppSpacing.sm,
+                    childAspectRatio: columns >= 4 ? 1.55 : 1.65,
+                    children: [
+                      _MetricCard(
+                        icon: Icons.emoji_events_rounded,
+                        label: 'Wins',
+                        value: '${summary.wins}',
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      ),
+                      _MetricCard(
+                        icon: Icons.highlight_off_rounded,
+                        label: 'Losses',
+                        value: '${summary.losses}',
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      ),
+                      _MetricCard(
+                        icon: Icons.timer_rounded,
+                        label: 'Best win time',
+                        value: summary.bestWinTime == null
+                            ? '—'
+                            : _formatDuration(summary.bestWinTime!),
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      ),
+                      _MetricCard(
+                        icon: Icons.av_timer_rounded,
+                        label: 'Average win',
+                        value: summary.averageWinTime == null
+                            ? '—'
+                            : _formatDuration(summary.averageWinTime!),
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      ),
+                      _MetricCard(
+                        icon: Icons.hourglass_bottom_rounded,
+                        label: 'Total play time',
+                        value: _formatTotalTime(summary.totalPlayTime),
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      ),
+                      _MetricCard(
+                        icon: Icons.lightbulb_outline_rounded,
+                        label: 'Hints per game',
+                        value: summary.averageHintsPerGame.toStringAsFixed(1),
+                        colorScheme: colorScheme,
+                        theme: theme,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                FadeSlideIn(
+                  index: 2,
+                  child: _GroupSection(
+                    title: 'By difficulty',
+                    groups: summary.byDifficulty,
+                    colorScheme: colorScheme,
+                    theme: theme,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                FadeSlideIn(
+                  index: 3,
+                  child: _GroupSection(
+                    title: 'By board size',
+                    groups: summary.byDimension,
+                    colorScheme: colorScheme,
+                    theme: theme,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

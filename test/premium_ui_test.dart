@@ -141,11 +141,17 @@ void main() {
     );
     expect(find.text('Cubby Tile in 3D'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Replay onboarding'),
+      find.text('Rate on Play Store'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Rate on Play Store'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Replay Cubby tour'),
       250,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Replay onboarding'), findsOneWidget);
+    expect(find.text('Replay Cubby tour'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
