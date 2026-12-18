@@ -75,6 +75,16 @@ void main() {
       expect(find.text('Trophy Room'), findsOneWidget);
       expect(find.text('Cubby Pro & features'), findsOneWidget);
     }
+    // Switching difficulty animates a gradient + glow shadow between states;
+    // this must not trip BoxShadow's non-negative blur assertion.
+    await tester.tap(find.text('Sprout'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Explorer'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('home grids do not inherit extra status-bar padding', (

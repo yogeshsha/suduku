@@ -303,7 +303,10 @@ class _SudokuHomePageState extends ConsumerState<SudokuHomePage>
                               onTap: () => setState(() => _difficulty = d),
                               child: AnimatedContainer(
                                 duration: AppMotion.quick,
-                                curve: AppMotion.spring,
+                                // Do not use an overshooting curve here:
+                                // BoxShadow interpolation scales shadows by
+                                // (1 - t), which goes negative past t = 1.
+                                curve: AppMotion.emphasized,
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 12,
                                 ),
